@@ -11,14 +11,24 @@ Invites whoever says your keyword. For WoW: Forever.
 | Keywords | `inv`, `invite` - the whole line, case and punctuation aside | `/autoinv keywords inv, 123` |
 | ... anywhere in a line | off (`can you inv me` does not count) | `/autoinv anywhere on` |
 | Heard in | whispers only | `/autoinv listen guild\|say\|channel\|whisper on\|off` |
+| ... only some channels | every channel, once `channel` is on | `/autoinv listen LookingForGroup`, `/autoinv listen 4`, `/autoinv listen world off`, `/autoinv listen channel all` |
 | Classes | every class | `/autoinv class rogue off`, `/autoinv class all` |
 | Class caps | none | `/autoinv max 6` (no more than 6 of any class), `/autoinv max druid 3`, `/autoinv max druid off`, `/autoinv max off` |
 | Level | any | `/autoinv level 10 20`, `/autoinv level 15` (15 and up), `/autoinv level 1` (any) |
 | Only guild / friends | anyone | `/autoinv only guild\|friends\|both\|none` |
 | Party -> raid | off | `/autoinv raid full` (only to invite a sixth), `/autoinv raid always` (any party you lead), `/autoinv raid off` |
 | Raid assistant | nobody | `/autoinv promote all on`, or a list: `/autoinv promote add Name`, `promote remove Name`, `promote clear` |
+| Guild invites asked for in guild chat | off | `/autoinv ginv on`; the answer in the guild chat: `/autoinv ginv say on\|off` (on) |
 
-Guild covers officer chat; say covers yell; channels are every public channel (General, Trade, LFG, custom).
+Guild covers officer chat; say covers yell; `channel` is every numbered channel at once (General, Trade, LFG,
+custom) - the word `channel`, not a channel's name.
+
+To hear only some channels, name them: `/autoinv listen LookingForGroup` (`lfg` for short) switches channels on
+and hears that one alone; each further name is heard too. A number works - `/autoinv listen 4` - and is kept
+as the channel's name, since the numbers differ between characters and the rules are shared. `/autoinv listen
+world off` drops a pick (dropping the last one switches channels off rather than hearing them all), and
+`/autoinv listen channel all` goes back to every channel. In the window it is the "only these channels" box
+under Heard in: names or numbers, comma separated; empty means all.
 The rules are shared by all your characters; on/off and the window's place are per character.
 
 Class caps count everyone in your group - you too - and everyone invited in the last two minutes who has
@@ -27,6 +37,26 @@ not joined yet, so a rush of whispers cannot go past the cap. A class's own cap 
 Raid assistants: only a raid has them, and only its leader hands them out. "Everyone" switches on the raid's
 own everyone-is-assistant setting (and back off when you untick it); the list promotes each listed name as
 they join, however they got there. Both, and `raid always`, work even when this character is not inviting.
+
+## Setups
+
+`/autoinv setup save Raid night` keeps every rule as it stands - keywords, where it listens, classes and caps,
+levels, guild/friends, raid, assistants, guild invites - under that name; `/autoinv setup Raid night` (or a
+click on its button in the window) puts them all back at once. `/autoinv setup` lists them, `/autoinv setup
+delete <name>` (or a right-click on the button) drops one, and saving under a taken name replaces it. Setups
+are shared by all your characters; loading one never switches inviting on or off.
+
+## Guild invites from guild chat
+
+With `/autoinv ginv on`, anyone in guild or officer chat who asks "can you invite First Last" (also
+`ginv First Last`, `guild invite "First Last"`, "please invite my alt First Last to the guild") gets that person
+a guild invite from you at once - if your rank may invite, and they are not on the roster already. "invite
+me" and a bare "inv" name nobody and stay party requests; a line asking for someone else is never one.
+
+The guild hears how it went - `auto invited: First Last`, or `could not invite: First Last is in a guild` (or
+"already has a guild invite", "is not online", "is already in the guild"), from the server's own answer. An
+addon may only chat inside a key press on this realm, so the line goes out on **your next key press** and is
+dropped if none comes within two minutes. `/autoinv ginv say off` keeps the guild chat quiet.
 
 ## How a stranger's level is found
 
@@ -41,7 +71,8 @@ line arrives.
 
 ## What it cannot do
 
-An addon may not chat on its own on this realm, so it cannot whisper back "sorry, wrong level". It says in
+An addon may not chat on its own on this realm - only inside one of your key presses, which is how the guild
+invite answers go out - so it does not whisper back "sorry, wrong level". It says in
 your own chat whom it invited, and why it skipped someone who whispered you. `/autoinv log` lists the last ten
 decisions; the window shows the last six.
 

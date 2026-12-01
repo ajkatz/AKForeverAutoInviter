@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 (2026-11-30)
+
+*New in this release and not yet checked in the game: channel picks, setups, and a guild invite sent on a key
+press.*
+
+- Only the channels you name: `/autoinv listen LookingForGroup` (or `lfg`, or the channel's number) hears that
+  channel alone, more names add to it, `/autoinv listen world off` drops one and `/autoinv listen channel all`
+  hears every channel again. Before, `listen` took only the word `channel` - every channel or none - and a
+  channel's name was turned away. Also an "only these channels" box in the window.
+- Guild invites from guild chat (`/autoinv ginv on`): anyone in guild or officer chat asking "can you invite
+  First Last" gets that person a guild invite on your next key press - the game lets an addon send a guild
+  invite only inside a key press or a click (tried at once, it was refused with a "blocked" error). The guild
+  chat hears how it went - `auto invited: First Last`, `could not invite: First Last is in a guild`, or
+  `- the game blocked it` - on a key press too (`/autoinv ginv say off` to keep quiet). An invite the game
+  refuses is never reported as sent. Also a Guild box in the window.
+- Setups: every rule saved under a name and loaded again in one go - `/autoinv setup save Raid night`,
+  `/autoinv setup Raid night`, `/autoinv setup delete Raid night`, `/autoinv setup` to list; in the window a name
+  box with Save and a button per setup (click loads, right-click deletes). Loading leaves on/off as it is.
+
 ## 0.2.0 (2026-10-23)
 
 - Class caps: no more than N of each class (`/autoinv max 6`) and/or of one class (`/autoinv max druid 3`),

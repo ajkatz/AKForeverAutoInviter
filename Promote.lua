@@ -161,7 +161,7 @@ end
 ns:On("GROUP_ROSTER_UPDATE", queueLook)
 ns:On("PARTY_LEADER_CHANGED", queueLook)
 ns:Listen("OPTION_CHANGED", function(key)
-    if key == "promoteAll" or key == "promoteList" or key == "raidAlways" then
+    if key == "promoteAll" or key == "promoteList" or key == "raidAlways" or key == "setup" then -- (a loaded setup: any of them)
         queueLook()
     end
 end)

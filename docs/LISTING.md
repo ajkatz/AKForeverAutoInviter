@@ -9,9 +9,12 @@
 Say the word, get the invite. Set a keyword (`inv` and `invite` to start with), switch it on, and whoever
 says it is invited - no clicking, no typing names.
 
-- **Where it listens is up to you.** Whispers by default; guild and officer chat, say and yell, and public
-  channels (General, Trade, LFG, your own) each with their own switch. The keyword counts on its own, or - if
+- **Where it listens is up to you.** Whispers by default; guild and officer chat, say and yell, and the
+  numbered channels (General, Trade, LFG, your own) each have a switch. The keyword counts on its own, or - if
   you like - anywhere in a line.
+- **Only the channels you name.** `/autoinv listen LookingForGroup` (or its number, `/autoinv listen 4`) hears
+  that channel and no other; name more and they are heard too. Name none and the Channels switch hears them
+  all.
 - **Only the classes you want.** Untick a class and nobody of it is invited.
 - **Class caps.** No more than six of any class, or no more than three druids - your group counts, you
   included, and so do invites still waiting for an answer.
@@ -22,6 +25,11 @@ says it is invited - no clicking, no typing names.
 - **Only your guild, your friends, or both.** Or anyone.
 - **Raids.** Make a full party a raid when a sixth asks - or any party you lead, at once.
 - **Raid assistant** for everyone, or just for the names on your list, however they joined.
+- **Setups.** Save the rules as they are under a name - "Raid night", "Questing" - and load them again with one
+  click in the window or `/autoinv setup <name>`.
+- **Guild invites from guild chat.** "Can you invite First Last" in guild chat, and First Last gets a guild
+  invite from you - with `auto invited: First Last` or `could not invite: First Last is in a guild` in the guild
+  chat on your next key press.
 - **Never in your way.** It invites only when you lead (or are on your own), skips whoever is already in your
   group, and tells you in your chat whom it invited - and why it passed on someone who whispered you.
 
@@ -34,13 +42,17 @@ starts switched off.
 
 - `/autoinv on`, `/autoinv off`, `/autoinv status`
 - `/autoinv keywords inv, 123`, `/autoinv anywhere on|off`
-- `/autoinv listen whisper|guild|say|channel on|off`
+- `/autoinv listen whisper|guild|say|channel on|off` - `channel` is every numbered channel at once
+- `/autoinv listen LookingForGroup`, `/autoinv listen 4`, `/autoinv listen world off` - only the channels you
+  name; `/autoinv listen channel all` hears every channel again
 - `/autoinv class rogue off`, `/autoinv class all`
 - `/autoinv max 6`, `/autoinv max druid 3`, `/autoinv max druid off`, `/autoinv max off`
 - `/autoinv level 10 20`, `/autoinv level 15`, `/autoinv level 1`
 - `/autoinv only guild|friends|both|none`
 - `/autoinv raid full|always|off`
 - `/autoinv promote all on|off`, `/autoinv promote add <name>`, `promote remove <name>`, `promote clear`
+- `/autoinv ginv on|off`, `/autoinv ginv say on|off`
+- `/autoinv setup`, `/autoinv setup save <name>`, `/autoinv setup <name>`, `/autoinv setup delete <name>`
 - `/autoinv log`, `/autoinv diag`
 
 ## Community

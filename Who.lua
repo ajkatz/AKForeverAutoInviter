@@ -252,6 +252,7 @@ local function onKeyDown(_, key)
         Who.stats.repeats = Who.stats.repeats + 1 -- held, or pressed again at once: no press to the client
         return
     end
+    ns:Fire("KEY_PRESS") -- (GuildInvites.lua says its answers in the guild chat inside a key press)
     if Who:Due() then
         Who:Ask("key")
     end

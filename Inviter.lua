@@ -1,7 +1,7 @@
 -- Inviter: hears the keyword, weighs the rules, sends the invite.
 --
 -- A line in one of the chats you listen to (whispers, guild + officer, say + yell, public channels - each
--- a setting) that is one of your keywords - the whole line, or with `anywhere` a word in it, case aside -
+-- a setting; the channels all of them, or only the ones you name) that is one of your keywords - the whole line, or with `anywhere` a word in it, case aside -
 -- makes its sender a candidate. The candidate is then weighed, in this order:
 --   1. you can invite: ungrouped, or the group's leader (a raid's assistant too), with room left - a full
 --      party is made a raid first when you let it (`raid on`);
@@ -28,9 +28,9 @@ local SOURCE_EVENTS = {
     channel = { "CHAT_MSG_CHANNEL" },
 }
 Inviter.SOURCES = { "whisper", "guild", "say", "channel" }
-Inviter.SOURCE_LABELS = { whisper = "Whispers", guild = "Guild", say = "Say / Yell", channel = "Channels" }
+Inviter.SOURCE_LABELS = { whisper = "Whispers", guild = "Guild", say = "Say / Yell", channel = "Channels", guildInvite = "Guild invite" }
 
-Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0 }
+Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0, otherChannel = 0 }
 
 local lastHeard = {} -- [name key] = GetTime()
 
@@ -66,6 +66,169 @@ function Inviter:Matches(text)
         end
     end
     return false
+end
+
+------------------------------------------------------------------------
+-- Channel picks (field report 2026-11-30: "/autoinv listen Lookingforgroup" was typed to hear the LFG channel
+-- alone). With Channels on and nothing picked, every numbered channel is heard; with picks, only those are.
+-- A pick is a channel's NAME: its number differs from character to character and the rules are shared, so a
+-- number typed is turned into the name it stands for on this character. Names are compared by their base
+-- ("General - Elwynn Forest", "1. General" and "general" are one channel), case and spaces aside.
+------------------------------------------------------------------------
+local CHANNEL_SHORT = { lfg = "lookingforgroup" }
+
+local function channelBase(name)
+    name = string.gsub(name, "^%s*%d+%.%s*", "") -- "4. LookingForGroup"
+    name = string.gsub(name, "%s+%-%s+.*$", "")  -- "General - Elwynn Forest"
+    return (string.match(name, "^%s*(.-)%s*$"))
+end
+
+local function channelKey(name)
+    if ns.IsSecret(name) or type(name) ~= "string" then
+        return nil
+    end
+    local key = string.lower((string.gsub(channelBase(name), "%s+", "")))
+    if key == "" then
+        return nil
+    end
+    return CHANNEL_SHORT[key] or key
+end
+
+-- the channels this character is in: { { number, name } ... } (GetChannelList: number, name, disabled for each)
+local function joinedChannels()
+    local list = {}
+    local answer = ns.Readable(GetChannelList)
+    if answer then
+        for i = 1, #answer - 1 do
+            if type(answer[i]) == "number" and type(answer[i + 1]) == "string" then
+                list[#list + 1] = { number = answer[i], name = answer[i + 1] }
+            end
+        end
+    end
+    return list
+end
+
+local function pickIndex(picks, key)
+    for index, pick in ipairs(picks) do
+        if channelKey(pick) == key then
+            return index
+        end
+    end
+    return nil
+end
+
+local function hearChannels(on)
+    local sources = ns:GetOption("sources")
+    if (sources.channel and true or false) ~= on then
+        sources.channel = on
+        ns:SetOption("sources", sources)
+    end
+end
+
+-- What was typed -> the name to keep, and whether this character is in that channel (nil: not known). A number
+-- that stands for no channel here gives nothing.
+function Inviter:ResolveChannel(word)
+    word = type(word) == "string" and string.match(word, "^%s*(.-)%s*$") or ""
+    local joined = joinedChannels()
+    local number = tonumber(word)
+    if number then
+        for _, channel in ipairs(joined) do
+            if channel.number == number then
+                return channelBase(channel.name), true
+            end
+        end
+        local answer = ns.Readable(GetChannelName, number) -- number, name
+        if answer and type(answer[2]) == "string" and answer[2] ~= "" then
+            return channelBase(answer[2]), true
+        end
+        return nil
+    end
+    local key = channelKey(word)
+    if not key then
+        return nil
+    end
+    for _, channel in ipairs(joined) do
+        if channelKey(channel.name) == key then
+            return channelBase(channel.name), true -- spelled as the client spells it
+        end
+    end
+    if #joined == 0 then
+        return word, nil
+    end
+    return word, false
+end
+
+-- Is a line from this channel one to weigh? By the channel's base name, else its "4. Name" form.
+function Inviter:ChannelHeard(base, name)
+    local picks = ns:GetOption("channels")
+    if #picks == 0 then
+        return true
+    end
+    local key = channelKey(base) or channelKey(name)
+    return key ~= nil and pickIndex(picks, key) ~= nil
+end
+
+-- Pick a channel, or drop the pick; true when the picks changed.
+function Inviter:PickChannel(name, on)
+    local key = channelKey(name)
+    if not key then
+        return false
+    end
+    local picks = ns:GetOption("channels")
+    local index = pickIndex(picks, key)
+    if on and not index then
+        picks[#picks + 1] = name
+    elseif not on and index then
+        table.remove(picks, index)
+    else
+        return false
+    end
+    ns:SetOption("channels", picks)
+    return true
+end
+
+-- The window's box: "lfg, world, 4" replaces the picks (empty: none, so every channel). Picks that changed and
+-- are not empty switch Channels on - a box left as it was does not. Returns whether they changed, and the
+-- numbers that stand for no channel here.
+function Inviter:SetChannelPicks(text)
+    local picks, seen, unknown = {}, {}, {}
+    for word in string.gmatch(type(text) == "string" and text or "", "[^,]+") do
+        word = string.match(word, "^%s*(.-)%s*$")
+        if word ~= "" then
+            local name = self:ResolveChannel(word)
+            local key = name and channelKey(name)
+            if not key then
+                unknown[#unknown + 1] = word
+            elseif not seen[key] then
+                seen[key] = true
+                picks[#picks + 1] = name
+            end
+        end
+    end
+    local old = ns:GetOption("channels")
+    local changed = #old ~= #picks
+    for index, pick in ipairs(old) do
+        changed = changed or channelKey(pick) ~= channelKey(picks[index])
+    end
+    if changed then
+        ns:SetOption("channels", picks)
+        if #picks > 0 then
+            hearChannels(true)
+        end
+    end
+    return changed, unknown
+end
+
+-- for the report: the picks, the channels this character is in, and the last channel line's name as it came
+function Inviter:DescribeChannels()
+    local picked, joined = {}, {}
+    for index, pick in ipairs(ns:GetOption("channels")) do
+        picked[index] = pick
+    end
+    for _, channel in ipairs(joinedChannels()) do
+        joined[#joined + 1] = channel.number .. " " .. channel.name
+    end
+    return { picked = picked, joined = joined, last = Inviter.lastChannel }
 end
 
 ------------------------------------------------------------------------
@@ -391,7 +554,8 @@ end
 -- Listening
 ------------------------------------------------------------------------
 local function onChat(source)
-    return function(_, text, sender, _, _, _, _, _, _, _, _, _, guid)
+    -- a channel line also names its channel: "4. LookingForGroup" (arg 4) and its base name (arg 9)
+    return function(_, text, sender, _, channelName, _, _, _, _, channelBaseName, _, _, guid)
         if not ns:IsEnabled() or not ns:GetOption("sources")[source] then
             return
         end
@@ -399,6 +563,19 @@ local function onChat(source)
         if ns.AnySecret(text, sender) then
             Inviter.stats.secretLines = Inviter.stats.secretLines + 1 -- a fight's chat: not readable, not ours
             return
+        end
+        if source == "channel" then
+            Inviter.lastChannel = {
+                name = not ns.IsSecret(channelName) and type(channelName) == "string" and channelName or nil,
+                base = not ns.IsSecret(channelBaseName) and type(channelBaseName) == "string" and channelBaseName or nil,
+            }
+            if not Inviter:ChannelHeard(channelBaseName, channelName) then
+                Inviter.stats.otherChannel = Inviter.stats.otherChannel + 1 -- a channel you did not pick
+                return
+            end
+        end
+        if source == "guild" and ns.GuildInvites and ns.GuildInvites:Claims(text) then
+            return -- a guild invite request for someone else (GuildInvites.lua), not a party request
         end
         if Inviter:Matches(text) then
             Inviter:Consider(sender, guid, source)
@@ -433,7 +610,11 @@ function Inviter:Summary()
     local heard = {}
     for _, source in ipairs(self.SOURCES) do
         if ns:GetOption("sources")[source] then
-            heard[#heard + 1] = string.lower(self.SOURCE_LABELS[source])
+            local label = string.lower(self.SOURCE_LABELS[source])
+            if source == "channel" and #ns:GetOption("channels") > 0 then
+                label = label .. " (" .. table.concat(ns:GetOption("channels"), ", ") .. ")"
+            end
+            heard[#heard + 1] = label
         end
     end
     parts[#parts + 1] = "from: " .. (#heard > 0 and table.concat(heard, ", ") or "nothing")
@@ -450,6 +631,9 @@ function Inviter:Summary()
     parts[#parts + 1] = "level " .. rangeText(self:LevelRange())
     if ns:GetOption("onlyGuild") or ns:GetOption("onlyFriends") then
         parts[#parts + 1] = "only " .. ((ns:GetOption("onlyGuild") and ns:GetOption("onlyFriends")) and "guild + friends" or (ns:GetOption("onlyGuild") and "guild" or "friends"))
+    end
+    if ns:GetOption("guildInvites") then
+        parts[#parts + 1] = "guild invites from guild chat"
     end
     return table.concat(parts, " | ")
 end
@@ -509,12 +693,45 @@ ns:RegisterCommand("anywhere", "on|off - the keyword as a word anywhere in the l
     say()
 end)
 
-ns:RegisterCommand("listen", "whisper|guild|say|channel on|off - where the keyword is heard", function(rest)
-    local source, word = string.match(rest, "^(%S+)%s*(%S*)")
-    source = source and string.lower(source)
+ns:RegisterCommand("listen", "whisper|guild|say|channel on|off - where the keyword is heard; a channel's name or number (LookingForGroup, 4) on|off hears only the channels you name, 'channel all' every one again", function(rest)
+    local typed, word = string.match(rest, "^(%S+)%s*(%S*)")
+    local source = typed and string.lower(typed)
     if source == "whispers" then source = "whisper" elseif source == "yell" then source = "say" elseif source == "channels" then source = "channel" end
-    if not source or not SOURCE_EVENTS[source] then
-        ns:Print("listen to what? whisper, guild, say or channel")
+    if not source then
+        ns:Print("listen to what? whisper, guild, say or channel - or a channel's name or number (LookingForGroup, 4) to hear only that channel")
+        return
+    end
+    if source == "channel" and string.lower(word) == "all" then
+        ns:SetOption("channels", {})
+        hearChannels(true)
+        say()
+        return
+    end
+    if not SOURCE_EVENTS[source] then -- not a kind of chat: a channel to pick, by name or number
+        local name, joined = Inviter:ResolveChannel(typed)
+        if not name then
+            ns:Print("this character is in no channel " .. typed .. " - type the channel's name instead.")
+            return
+        end
+        local on = onOff(word)
+        if on == nil then
+            on = not Inviter:ChannelHeard(name) or #ns:GetOption("channels") == 0
+        end
+        local changed = Inviter:PickChannel(name, on)
+        if not on and not changed then -- never picked: nothing to drop, and no way to hear "all but this one"
+            ns:Print(name .. " is not one of the picked channels - nothing changed. A channel can be picked, not left out.")
+            return
+        end
+        if on then
+            hearChannels(true)
+            if joined == false then
+                ns:Print("note: this character is in no channel called " .. name .. " right now - kept all the same.")
+            end
+        elseif #ns:GetOption("channels") == 0 and ns:GetOption("sources").channel then
+            hearChannels(false) -- not suddenly every channel
+            ns:Print("no channel picked any more - channels switched off ('/autoinv listen channel on' hears every channel).")
+        end
+        say()
         return
     end
     local sources = ns:GetOption("sources")
@@ -628,6 +845,43 @@ ns:RegisterCommand("raid", "full|always|off - make a full party (or any party yo
     ns:Print("party -> raid: " .. mode)
 end)
 
+ns:RegisterCommand("setup", "save <name> | load <name> | delete <name> - every rule saved under a name and loaded in one go; '/autoinv setup' lists them, '/autoinv setup <name>' loads one", function(rest)
+    local Setups = ns.Setups
+    local word, name = string.match(rest or "", "^%s*(%S*)%s*(.-)%s*$")
+    local verb = string.lower(word or "")
+    if verb == "" then
+        local names = Setups:Names()
+        ns:Print(#names > 0 and ("setups: " .. table.concat(names, ", ") .. " - '/autoinv setup <name>' loads one, 'setup save <name>' saves the rules as they are.")
+            or "no setups yet - '/autoinv setup save <name>' saves the rules as they are.")
+        return
+    end
+    if verb == "save" then
+        local setup, replaced = Setups:Save(name)
+        if not setup then
+            ns:Print("'/autoinv setup save <name>'.")
+            return
+        end
+        ns:Print((replaced and "setup replaced: " or "setup saved: ") .. setup.name .. " - " .. Inviter:Summary())
+        return
+    end
+    if verb == "delete" or verb == "remove" then
+        local setup = Setups:Delete(name)
+        ns:Print(setup and ("setup deleted: " .. setup.name) or ("no setup named " .. name .. "."))
+        return
+    end
+    if verb == "load" then
+        word = name
+    else
+        word = rest -- '/autoinv setup Raid night': the whole rest is the name
+    end
+    local setup = Setups:Load(word)
+    if not setup then
+        ns:Print("no setup named " .. tostring(word) .. ". '/autoinv setup' lists them.")
+        return
+    end
+    ns:Print("setup loaded: " .. setup.name .. " - " .. Inviter:Summary())
+end)
+
 ns:RegisterCommand("log", "the last decisions", function()
     local recent = ns.db.recent
     if #recent == 0 then
@@ -649,6 +903,7 @@ ns:RegisterCommand("diag", "write a report into the saved file (and say the shor
     ns.db.diag = {
         version = ns.version, at = time(), character = ns.characterKey, savedState = ns.savedStateSource,
         summary = Inviter:Summary(), stats = Inviter.stats, who = ns.Who:Describe(), roster = ns.Roster.stats, promote = ns.Promote:Describe(),
+        guildInvites = ns.GuildInvites and ns.GuildInvites:Describe() or nil, channels = Inviter:DescribeChannels(),
         unknownEvents = ns.unknownEvents, blocked = ns.blocked, errors = errors, log = ns.sessionLog,
     }
     local who = ns.Who.stats

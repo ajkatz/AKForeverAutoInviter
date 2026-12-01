@@ -295,6 +295,7 @@ local OPTION_DEFAULTS = {
     keywords = { "inv", "invite" }, -- said on their own (or, with `anywhere`, as a word in a longer line)
     anywhere = false,
     sources = { whisper = true, guild = false, say = false, channel = false },
+    channels = {},                  -- channel names: with any here, only these channels are heard (Inviter.lua)
     classes = {},                   -- [token] = false: that class is not invited; anything else is
     capAll = nil,                   -- no more than this many of any one class in the group (nil: no cap)
     classCaps = {},                 -- [token] = n: no more than n of that class (wins over capAll)
@@ -306,6 +307,8 @@ local OPTION_DEFAULTS = {
     raidAlways = false,             -- any party you lead becomes a raid (Promote.lua)
     promoteAll = false,             -- everyone in your raid an assistant
     promoteList = {},               -- ... or these names
+    guildInvites = false,           -- 'can you invite First Last' in guild chat -> a guild invite (GuildInvites.lua)
+    guildFeedback = true,           -- ... and 'auto invited: First Last' / 'could not invite: ...' said in the guild chat
 }
 ns.OPTION_DEFAULTS = OPTION_DEFAULTS
 
@@ -333,6 +336,7 @@ local function initDB()
     db.options = db.options or {}
     db.chars = db.chars or {}
     db.recent = db.recent or {} -- the last decisions, newest last (Inviter.lua)
+    db.setups = db.setups or {} -- saved setups, in the order saved: { name, options } (ns.Setups)
     ns.db = db
     ns.cdb = ns.cdb or {} -- a stand-in until the profile is bound at PLAYER_LOGIN
 end
@@ -391,6 +395,92 @@ end
 
 function ns:IsEnabled()
     return ns.cdb.enabled == true
+end
+
+------------------------------------------------------------------------
+-- Setups: the rules saved under a name and loaded again in one go (the user, 2026-11-07: "save a configuration
+-- and quick load those settings"). A setup is EVERY rule - each option above, as it stands - and loading one
+-- replaces them all; the per-character on/off switch is no rule and stays as it is (the user's picks). Shared by
+-- all your characters, like the rules. Names are matched case aside; saving under a taken name overwrites it.
+------------------------------------------------------------------------
+local Setups = {}
+ns.Setups = Setups
+
+local function trimmed(name)
+    name = type(name) == "string" and string.match(name, "^%s*(.-)%s*$") or ""
+    return name ~= "" and name or nil
+end
+
+function Setups:List()
+    return ns.db.setups
+end
+
+function Setups:Find(name)
+    name = trimmed(name)
+    if not name then
+        return nil
+    end
+    local wanted = string.lower(name)
+    for index, setup in ipairs(ns.db.setups) do
+        if string.lower(setup.name) == wanted then
+            return setup, index
+        end
+    end
+end
+
+-- the rules as they stand, under a name -> the setup, and whether it replaced one
+function Setups:Save(name)
+    name = trimmed(name)
+    if not name then
+        return nil
+    end
+    -- the whole rules table: a rule with no default (maxLevel, capAll) is no key of OPTION_DEFAULTS, and a
+    -- rule left at its default is absent from it - both come back as they were
+    local options = copy(ns.db.options)
+    local setup = self:Find(name)
+    local replaced = setup ~= nil
+    if setup then
+        setup.options = options
+    else
+        setup = { name = name, options = options }
+        ns.db.setups[#ns.db.setups + 1] = setup
+    end
+    ns:Fire("SETUPS_CHANGED")
+    return setup, replaced
+end
+
+-- every rule from the setup (a rule it does not hold - left at its default, or newer than the setup - is the default)
+function Setups:Load(name)
+    local setup = self:Find(name)
+    if not setup then
+        return nil
+    end
+    ns.db.options = copy(setup.options) -- (what it does not hold reads as its default)
+    ns.db.lastSetup = setup.name
+    ns:Fire("OPTION_CHANGED", "setup", setup.name)
+    ns:Fire("SETUPS_CHANGED")
+    return setup
+end
+
+function Setups:Delete(name)
+    local setup, index = self:Find(name)
+    if not setup then
+        return nil
+    end
+    table.remove(ns.db.setups, index)
+    if ns.db.lastSetup == setup.name then
+        ns.db.lastSetup = nil
+    end
+    ns:Fire("SETUPS_CHANGED")
+    return setup
+end
+
+function Setups:Names()
+    local names = {}
+    for _, setup in ipairs(ns.db.setups) do
+        names[#names + 1] = setup.name
+    end
+    return names
 end
 
 function ns:SetEnabled(on)

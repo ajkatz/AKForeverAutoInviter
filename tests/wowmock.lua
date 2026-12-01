@@ -12,7 +12,7 @@ Mock.SECRET = SECRET
 
 local G = _G
 
-local FILES = { "Core.lua", "Roster.lua", "Who.lua", "Inviter.lua", "Promote.lua", "Panel.lua" }
+local FILES = { "Core.lua", "Roster.lua", "Who.lua", "Inviter.lua", "GuildInvites.lua", "Promote.lua", "Panel.lua" }
 
 ------------------------------------------------------------------------
 -- Widgets: what the addon reads back is real; everything else does nothing
@@ -116,6 +116,8 @@ function Mock.install(options)
     Mock.forbidden = 0
     Mock.hardware = false
     Mock.invites = {}
+    Mock.guildInvites = {}
+    Mock.guildSaid = {}
     Mock.whoQueries = {}
     Mock.chatFilters = {}
     Mock.chatLines = {} -- system lines that reached the chat (not swallowed)
@@ -126,8 +128,29 @@ function Mock.install(options)
         guild = options.guild or {},     -- { { "First-Last", level, "TOKEN" } ... }
         friends = options.friends or {}, -- the same
         guids = options.guids or {},     -- [guid] = "TOKEN"
+        -- [number] = the channel's name as GetChannelName words it (a zone channel carries its zone)
+        channels = options.channels or { [1] = "General - Elwynn Forest", [2] = "Trade - City", [4] = "LookingForGroup", [5] = "world" },
     }
     Mock.state = state
+    G.GetChannelName = function(id)
+        if type(id) == "number" and state.channels[id] then
+            return id, state.channels[id], 0, false
+        end
+        return 0, nil, 0, false
+    end
+    G.GetChannelList = function() -- id, name, disabled for each channel, in number order; zone channels by their base name
+        local out, numbers = {}, {}
+        for number in pairs(state.channels) do
+            numbers[#numbers + 1] = number
+        end
+        table.sort(numbers)
+        for _, number in ipairs(numbers) do
+            out[#out + 1] = number
+            out[#out + 1] = (string.gsub(state.channels[number], "%s+%-%s+.*$", ""))
+            out[#out + 1] = false
+        end
+        return (table.unpack or unpack)(out)
+    end
     G.print = function(...)
         local parts = {}
         for i = 1, select("#", ...) do
@@ -249,7 +272,28 @@ function Mock.install(options)
             return m[1], "Member", 1, m[2], m[3]:sub(1, 1) .. m[3]:sub(2):lower(), "Westfall", "", "", true, 0, m[3]
         end
     end
-    G.C_GuildInfo = { GuildRoster = function() end }
+    G.C_GuildInfo = { GuildRoster = function() end,
+        Invite = function(name)
+            if not Mock.hardware then
+                Mock.forbidden = Mock.forbidden + 1
+                Mock.fire("ADDON_ACTION_FORBIDDEN", "AKForeverAutoInviter", "UNKNOWN()")
+                return
+            end
+            Mock.guildInvites[#Mock.guildInvites + 1] = name
+        end }
+    G.CanGuildInvite = function() return state.canGuildInvite ~= false end
+    -- chat from an addon: only inside a key press on this realm, else the client refuses it
+    G.C_ChatInfo = { SendChatMessage = function(text, kind)
+        if not Mock.hardware then
+            Mock.forbidden = Mock.forbidden + 1
+            error("blocked: chat outside a key press")
+        end
+        Mock.guildSaid[#Mock.guildSaid + 1] = kind .. ": " .. text
+    end }
+    G.ERR_GUILD_INVITE_S = "You have invited %s to join your guild."
+    G.ERR_ALREADY_IN_GUILD_S = "%s is already in a guild."
+    G.ERR_ALREADY_INVITED_TO_GUILD_S = "%s has already been invited to a guild."
+    G.ERR_GUILD_PLAYER_NOT_FOUND_S = "\"%s\" not found."
     G.ChatFrame_AddMessageEventFilter = function(event, fn)
         if event == "CHAT_MSG_SYSTEM" then Mock.chatFilters[#Mock.chatFilters + 1] = fn end
     end
@@ -375,8 +419,20 @@ function Mock.chat(event, text, sender, guid)
     Mock.fire(event, text, sender, "Common", "", sender, "", 0, 0, "", 0, 1, guid)
 end
 
+-- a line in a numbered channel, with the channel's name the three ways the client gives it: "4. LookingForGroup"
+-- (arg 4), its number (arg 8) and its base name (arg 9; a zone channel's without the zone). `zone` words a zone
+-- channel as heard somewhere else ("General - Stormwind City"); a `base` of Mock.SECRET is a name not readable.
+function Mock.channel(text, sender, number, guid, zone, base)
+    local name = zone or state.channels[number] or ""
+    if base == nil then
+        base = (string.gsub(name, "%s+%-%s+.*$", ""))
+    end
+    Mock.fire("CHAT_MSG_CHANNEL", text, sender, "Common", base == SECRET and SECRET or (number .. ". " .. name), sender, "", 0, number, base, 0, 1, guid)
+end
+
 -- a system line through the chat filters, as the client would send it to the chat window
 function Mock.system(text)
+    Mock.fire("CHAT_MSG_SYSTEM", text) -- every frame registered for the event hears it, filters or not
     for _, filter in ipairs(Mock.chatFilters) do
         if filter(nil, "CHAT_MSG_SYSTEM", text) then
             return true

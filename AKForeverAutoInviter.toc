@@ -13,5 +13,6 @@ Core.lua
 Roster.lua
 Who.lua
 Inviter.lua
+GuildInvites.lua
 Promote.lua
 Panel.lua

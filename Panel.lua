@@ -16,9 +16,11 @@ local BACKDROP = {
 local GOLD, DIM = "|cffffd100", "|cff999999"
 local WIDTH, PAD, ROW = 360, 12, 22
 local RECENT_LINES = 6
+local SETUP_BUTTONS, SETUP_COLUMNS = 8, 4 -- the setups to load with one click; more are in '/autoinv setup'
 
 local panel
 local controls = {} -- refreshed from the options by Panel:Refresh()
+Panel.controls = controls
 local recentLines = {}
 
 ------------------------------------------------------------------------
@@ -66,6 +68,21 @@ local function inputBox(parent, width, x, y, onCommit)
         Panel:Refresh()
     end)
     return box
+end
+
+local function button(parent, text, width, x, y, onClick)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(width, 20)
+    b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    b:SetText(text)
+    if type(b.RegisterForClicks) == "function" then
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    end
+    b:SetScript("OnClick", function(self, mouse)
+        ns.SafeCall(onClick, self, mouse)
+        Panel:Refresh()
+    end)
+    return b
 end
 
 local function label(parent, text, x, y)
@@ -163,6 +180,18 @@ local function build()
             ns:SetOption("sources", sources)
         end)
     end
+    y = y - ROW - 2
+    -- which channels: names (or their numbers here, kept as names), comma separated; empty hears every channel
+    label(panel, "only these channels", PAD + 4, y - 2)
+    local complained
+    controls.channels = inputBox(panel, 130, PAD + 122, y + 3, function(text)
+        local _, unknown = ns.Inviter:SetChannelPicks(text)
+        if #unknown > 0 and text ~= complained then -- Enter commits, then losing the focus commits again
+            ns:Print("this character is in no channel " .. table.concat(unknown, ", ") .. " - type the channel's name instead.")
+        end
+        complained = #unknown > 0 and text or nil
+    end)
+    label(panel, DIM .. "(empty: all)|r", PAD + 262, y - 2)
     y = y - ROW - 4
 
     -- each class: invited or not, and the most of it in the group (empty: the "max of each", or no cap)
@@ -241,7 +270,62 @@ local function build()
         end
         ns:SetOption("promoteList", list)
     end)
-    y = y - ROW - 6
+    y = y - ROW - 2
+
+    heading(panel, "Guild", y)
+    controls.guildInvites = checkbox(panel, "invite whom guild chat asks for (\"invite First Last\")", PAD + 52, y + 4, function(on)
+        ns:SetOption("guildInvites", on)
+    end)
+    y = y - ROW - 2
+
+    -- Setups: every rule under a name; one click loads it again, a right-click deletes it
+    heading(panel, "Setups", y)
+    controls.setupName = inputBox(panel, 150, PAD + 60, y + 3, function() end)
+    controls.setupSave = button(panel, "Save", 60, PAD + 216, y + 3, function()
+        local name = controls.setupName:GetText()
+        local setup, replaced = ns.Setups:Save(name)
+        if setup then
+            controls.setupName:SetText("")
+            ns:Print((replaced and "setup replaced: " or "setup saved: ") .. setup.name .. ".")
+        end
+    end)
+    y = y - ROW - 2
+    controls.setupButtons = {}
+    local gap = 4
+    local each = math.floor((WIDTH - 2 * PAD - (SETUP_COLUMNS - 1) * gap) / SETUP_COLUMNS)
+    for index = 1, SETUP_BUTTONS do
+        local column, row = (index - 1) % SETUP_COLUMNS, math.floor((index - 1) / SETUP_COLUMNS)
+        local b = button(panel, "", each, PAD + column * (each + gap), y - row * ROW, function(self, mouse)
+            if not self.setupName then
+                return
+            end
+            if mouse == "RightButton" then
+                local gone = ns.Setups:Delete(self.setupName)
+                if gone then
+                    ns:Print("setup deleted: " .. gone.name .. ".")
+                end
+                return
+            end
+            local setup = ns.Setups:Load(self.setupName)
+            if setup then
+                ns:Print("setup loaded: " .. setup.name .. " - " .. ns.Inviter:Summary())
+            end
+        end)
+        b:SetScript("OnEnter", function(self)
+            if self.setupName and GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:SetText(self.setupName)
+                GameTooltip:AddLine("Click: load every rule of it. Right-click: delete.", 1, 1, 1, true)
+                GameTooltip:Show()
+            end
+        end)
+        b:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        controls.setupButtons[index] = b
+    end
+    controls.setupMore = label(panel, "", PAD, y - 2 * ROW + 2)
+    y = y - 2 * ROW - 14
 
     heading(panel, "Recent", y)
     y = y - 16
@@ -279,6 +363,9 @@ function Panel:Refresh()
     for source, box in pairs(controls.sources) do
         box:SetChecked(sources[source] and true or false)
     end
+    if not controls.channels:HasFocus() then
+        controls.channels:SetText(table.concat(ns:GetOption("channels"), ", "))
+    end
     for token, box in pairs(controls.classes) do
         box:SetChecked(ns.Inviter:ClassAllowed(token))
     end
@@ -304,6 +391,21 @@ function Panel:Refresh()
     controls.autoRaid:SetChecked(ns:GetOption("autoRaid") or ns:GetOption("raidAlways"))
     controls.raidAlways:SetChecked(ns:GetOption("raidAlways"))
     controls.promoteAll:SetChecked(ns:GetOption("promoteAll"))
+    controls.guildInvites:SetChecked(ns:GetOption("guildInvites"))
+    local setups = ns.Setups:List()
+    for index, b in ipairs(controls.setupButtons) do
+        local setup = setups[index]
+        b.setupName = setup and setup.name or nil
+        if setup then
+            local current = ns.db.lastSetup == setup.name
+            b:SetText(current and ("|cffffd100" .. setup.name .. "|r") or setup.name)
+            b:Show()
+        else
+            b:Hide()
+        end
+    end
+    controls.setupMore:SetText(#setups > SETUP_BUTTONS and ("|cff999999+" .. (#setups - SETUP_BUTTONS) .. " more: /autoinv setup|r")
+        or (#setups == 0 and "|cff999999Name the rules as they are and Save; each setup gets a button here.|r" or ""))
     if not controls.promoteList:HasFocus() then
         controls.promoteList:SetText(table.concat(ns:GetOption("promoteList"), ", "))
     end
@@ -344,6 +446,9 @@ end
 ns:RegisterCommand("show", "open or close the window", ns.defaultCommand)
 
 ns:Listen("OPTION_CHANGED", function()
+    Panel:Refresh()
+end)
+ns:Listen("SETUPS_CHANGED", function()
     Panel:Refresh()
 end)
 ns:Listen("RECENT_CHANGED", function()
