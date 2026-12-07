@@ -10,6 +10,7 @@ Invites whoever says your keyword. For WoW: Forever.
 |---|---|---|
 | Keywords | `inv`, `invite` - the whole line, case and punctuation aside | `/autoinv keywords inv, 123` |
 | ... anywhere in a line | off (`can you inv me` does not count) | `/autoinv anywhere on` |
+| ... but not with these words | none | `/autoinv exclude ironforge, IF`, `/autoinv exclude off` |
 | Heard in | whispers only | `/autoinv listen guild\|say\|channel\|whisper on\|off` |
 | ... only some channels | every channel, once `channel` is on | `/autoinv listen LookingForGroup`, `/autoinv listen 4`, `/autoinv listen world off`, `/autoinv listen channel all` |
 | Classes | every class | `/autoinv class rogue off`, `/autoinv class all` |
@@ -22,6 +23,12 @@ Invites whoever says your keyword. For WoW: Forever.
 
 Guild covers officer chat; say covers yell; `channel` is every numbered channel at once (General, Trade, LFG,
 custom) - the word `channel`, not a channel's name.
+
+Exclusion words turn away a line that holds your keyword: with the keyword `lf enchanter` (and `anywhere` on)
+and `/autoinv exclude ironforge, IF`, "LF enchanter for +15 agility" is invited and "LF enchanter in Ironforge"
+is not. A word counts as a whole word, case aside - except a word typed in CAPITALS, which counts only in
+capitals: `IF` stops "in IF" and leaves "if you can" alone (and misses "in if"). The window has them in the
+"not with" box under Keywords; a line turned away is listed in Recent with the word that did it.
 
 To hear only some channels, name them: `/autoinv listen LookingForGroup` (`lfg` for short) switches channels on
 and hears that one alone; each further name is heard too. A number works - `/autoinv listen 4` - and is kept

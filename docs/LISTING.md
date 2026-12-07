@@ -12,6 +12,9 @@ says it is invited - no clicking, no typing names.
 - **Where it listens is up to you.** Whispers by default; guild and officer chat, say and yell, and the
   numbered channels (General, Trade, LFG, your own) each have a switch. The keyword counts on its own, or - if
   you like - anywhere in a line.
+- **Words that say no.** "LF enchanter" gets the invite, "LF enchanter in Ironforge" does not:
+  `/autoinv exclude ironforge, IF` turns away a keyword line holding either. A word in CAPITALS counts only in
+  capitals, so `IF` never trips over "if".
 - **Only the channels you name.** `/autoinv listen LookingForGroup` (or its number, `/autoinv listen 4`) hears
   that channel and no other; name more and they are heard too. Name none and the Channels switch hears them
   all.
@@ -42,6 +45,7 @@ starts switched off.
 
 - `/autoinv on`, `/autoinv off`, `/autoinv status`
 - `/autoinv keywords inv, 123`, `/autoinv anywhere on|off`
+- `/autoinv exclude ironforge, IF`, `/autoinv exclude off` - a keyword line holding one of these is turned away
 - `/autoinv listen whisper|guild|say|channel on|off` - `channel` is every numbered channel at once
 - `/autoinv listen LookingForGroup`, `/autoinv listen 4`, `/autoinv listen world off` - only the channels you
   name; `/autoinv listen channel all` hears every channel again

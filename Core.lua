@@ -294,6 +294,7 @@ end
 local OPTION_DEFAULTS = {
     keywords = { "inv", "invite" }, -- said on their own (or, with `anywhere`, as a word in a longer line)
     anywhere = false,
+    exclude = {},                   -- a keyword line holding one of these words is turned away (Inviter.lua)
     sources = { whisper = true, guild = false, say = false, channel = false },
     channels = {},                  -- channel names: with any here, only these channels are heard (Inviter.lua)
     classes = {},                   -- [token] = false: that class is not invited; anything else is

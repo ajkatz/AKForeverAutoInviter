@@ -2,7 +2,8 @@
 --
 -- A line in one of the chats you listen to (whispers, guild + officer, say + yell, public channels - each
 -- a setting; the channels all of them, or only the ones you name) that is one of your keywords - the whole line, or with `anywhere` a word in it, case aside -
--- makes its sender a candidate. The candidate is then weighed, in this order:
+-- makes its sender a candidate, unless the line also holds one of your exclusion words. The candidate is then
+-- weighed, in this order:
 --   1. you can invite: ungrouped, or the group's leader (a raid's assistant too), with room left - a full
 --      party is made a raid first when you let it (`raid on`);
 --   2. guild / friends: when either list is switched on, the sender must be on one that is;
@@ -30,18 +31,23 @@ local SOURCE_EVENTS = {
 Inviter.SOURCES = { "whisper", "guild", "say", "channel" }
 Inviter.SOURCE_LABELS = { whisper = "Whispers", guild = "Guild", say = "Say / Yell", channel = "Channels", guildInvite = "Guild invite" }
 
-Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0, otherChannel = 0 }
+Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0, otherChannel = 0, excluded = 0 }
 
-local lastHeard = {} -- [name key] = GetTime()
+local lastHeard = {}    -- [name key] = GetTime()
+local lastExcluded = {} -- [name key] = GetTime(): a keyword line turned away for an exclusion word
 
 ------------------------------------------------------------------------
 -- The keyword
 ------------------------------------------------------------------------
-local function clean(text)
+-- a chat line as it reads: colour codes out, a link as its text
+local function plain(text)
     text = string.gsub(text, "|c%x%x%x%x%x%x%x%x", "")
     text = string.gsub(text, "|r", "")
-    text = string.gsub(text, "|H.-|h(.-)|h", "%1")
-    return string.lower(text)
+    return (string.gsub(text, "|H.-|h(.-)|h", "%1"))
+end
+
+local function clean(text)
+    return string.lower(plain(text))
 end
 
 function Inviter:Matches(text)
@@ -66,6 +72,64 @@ function Inviter:Matches(text)
         end
     end
     return false
+end
+
+------------------------------------------------------------------------
+-- Exclusion words (field report 2026-12-07: "LF Enchanter to do enchant XYZ in IF/Ironforge" - invite on "LF
+-- Enchanter", but not those who want the enchanter in Ironforge). A line that matched a keyword and holds one
+-- of these words, as a whole word, is turned away with the word as its reason. Case aside - except a word
+-- typed in CAPITALS, which counts only in capitals (the user's pick, 2026-12-07): "IF" is the city, "if" is
+-- in every other line. The list keeps a word as it is matched: small letters, or the capitals typed.
+------------------------------------------------------------------------
+local function capitals(word)
+    return string.find(word, "%a") ~= nil and word == string.upper(word)
+end
+
+-- the word as a pattern: a whole word wherever it starts / ends in a letter or a digit
+local function wordPattern(word)
+    local pattern = string.gsub(word, "%p", "%%%0")
+    if string.find(word, "^%w") then
+        pattern = "%f[%w]" .. pattern
+    end
+    if string.find(word, "%w$") then
+        pattern = pattern .. "%f[%W]"
+    end
+    return pattern
+end
+
+-- the exclusion word this line holds, or nil
+function Inviter:Excluded(text)
+    local list = ns:GetOption("exclude")
+    if type(text) ~= "string" or ns.IsSecret(text) or type(list) ~= "table" or #list == 0 then
+        return nil
+    end
+    local shown = plain(text)
+    local lowered = string.lower(shown)
+    for _, word in ipairs(list) do
+        if type(word) == "string" and word ~= "" then
+            if string.find(capitals(word) and shown or lowered, wordPattern(word)) then
+                return word
+            end
+        end
+    end
+    return nil
+end
+
+-- "Ironforge, IF, ironforge" -> { "ironforge", "IF" }; an empty text clears the list
+function Inviter:SetExclusions(text)
+    local list, seen = {}, {}
+    for word in string.gmatch(type(text) == "string" and text or "", "[^,]+") do
+        word = string.match(word, "^%s*(.-)%s*$")
+        if not capitals(word) then
+            word = string.lower(word)
+        end
+        if word ~= "" and not seen[word] then
+            seen[word] = true
+            list[#list + 1] = word
+        end
+    end
+    ns:SetOption("exclude", list)
+    return list
 end
 
 ------------------------------------------------------------------------
@@ -550,6 +614,22 @@ function Inviter:Consider(name, guid, source)
     decide(record)
 end
 
+-- A keyword line that holds an exclusion word: a decision like any other skip, but the person is not "heard" -
+-- the same person asking again without the word is weighed at once.
+function Inviter:TurnAway(name, source, word)
+    local key = ns.NameKey(name)
+    if not key or key == ns.NameKey(ns.playerName) then
+        return
+    end
+    self.stats.excluded = self.stats.excluded + 1
+    local now = GetTime()
+    if lastExcluded[key] and now - lastExcluded[key] < REPEAT_SECONDS then
+        return -- the same line again: one decision
+    end
+    lastExcluded[key] = now
+    skip({ name = name, key = key, source = source, at = time() }, 'their line said "' .. word .. '"')
+end
+
 ------------------------------------------------------------------------
 -- Listening
 ------------------------------------------------------------------------
@@ -578,7 +658,12 @@ local function onChat(source)
             return -- a guild invite request for someone else (GuildInvites.lua), not a party request
         end
         if Inviter:Matches(text) then
-            Inviter:Consider(sender, guid, source)
+            local word = Inviter:Excluded(text)
+            if word then
+                Inviter:TurnAway(sender, source, word)
+            else
+                Inviter:Consider(sender, guid, source)
+            end
         end
     end
 end
@@ -607,6 +692,9 @@ function Inviter:Summary()
     local parts = {}
     parts[#parts + 1] = ns:IsEnabled() and "|cff40ff40on|r" or "|cffff4040off|r"
     parts[#parts + 1] = "keywords: " .. table.concat(ns:GetOption("keywords"), ", ") .. (ns:GetOption("anywhere") and " (anywhere)" or "")
+    if #ns:GetOption("exclude") > 0 then
+        parts[#parts + 1] = "not with: " .. table.concat(ns:GetOption("exclude"), ", ")
+    end
     local heard = {}
     for _, source in ipairs(self.SOURCES) do
         if ns:GetOption("sources")[source] then
@@ -681,6 +769,19 @@ ns:RegisterCommand("keywords", "<word, word ...> - the keywords, comma separated
         return
     end
     ns:SetOption("keywords", list)
+    say()
+end)
+
+ns:RegisterCommand("exclude", "<word, word ...> - a keyword line holding one of these words is turned away; a word in CAPITALS counts only in capitals; 'off' clears them", function(rest)
+    local typed = string.match(rest or "", "^%s*(.-)%s*$")
+    if typed == "" then
+        local list = ns:GetOption("exclude")
+        ns:Print(#list > 0 and ("not with: " .. table.concat(list, ", "))
+            or "no exclusion words. '/autoinv exclude ironforge, IF' turns away a keyword line holding either.")
+        return
+    end
+    local word = string.lower(typed)
+    Inviter:SetExclusions((word == "off" or word == "none") and "" or typed)
     say()
 end)
 

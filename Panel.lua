@@ -169,6 +169,13 @@ local function build()
         ns:SetOption("anywhere", on)
     end)
     y = y - ROW - 2
+    -- exclusion words, comma separated: a keyword line holding one is turned away; CAPITALS count only in capitals
+    label(panel, "not with", PAD + 4, y - 2)
+    controls.exclude = inputBox(panel, 150, PAD + 74, y + 3, function(text)
+        ns.Inviter:SetExclusions(text)
+    end)
+    label(panel, DIM .. "(CAPS: exact)|r", PAD + 236, y - 2)
+    y = y - ROW - 2
 
     heading(panel, "Heard in", y)
     y = y - ROW + 4
@@ -359,6 +366,9 @@ function Panel:Refresh()
         controls.keywords:SetText(table.concat(ns:GetOption("keywords"), ", "))
     end
     controls.anywhere:SetChecked(ns:GetOption("anywhere"))
+    if not controls.exclude:HasFocus() then
+        controls.exclude:SetText(table.concat(ns:GetOption("exclude"), ", "))
+    end
     local sources = ns:GetOption("sources")
     for source, box in pairs(controls.sources) do
         box:SetChecked(sources[source] and true or false)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (2026-12-07)
+
+*New in this release and not yet checked in the game.*
+
+- Exclusion words: `/autoinv exclude ironforge, IF` turns away a line that holds your keyword and one of these
+  words - "LF enchanter" invites, "LF enchanter in Ironforge" does not. A word counts as a whole word, case
+  aside; a word typed in CAPITALS counts only in capitals, so `IF` stops "in IF" and leaves "if you can" alone.
+  `/autoinv exclude` lists them, `/autoinv exclude off` clears them; in the window it is the "not with" box
+  under Keywords. A line turned away shows in Recent with the word, and a setup keeps the list.
+
 ## 0.3.0 (2026-11-30)
 
 *New in this release and not yet checked in the game: channel picks, setups, and a guild invite sent on a key
