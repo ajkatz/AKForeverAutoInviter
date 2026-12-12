@@ -32,6 +32,14 @@
 -- so the line waits for your next key press (Who.lua's key rider fires KEY_PRESS) - SAY_WAIT_SECONDS at most,
 -- then it is let go. Lines in those two shapes are never read as requests, so two members running this addon
 -- do not set each other off.
+--
+-- THE CLIENT'S CHAT LOCKDOWN. In a battleground match (and, by the client's documentation, a boss fight or a
+-- keystone run) the client takes no chat from an addon at all, key press or not: every try is refused with
+-- ADDON_ACTION_BLOCKED - AKForeverNiceWarstomp's yells in Alterac Valley, 2026-12-11. The client says so
+-- beforehand (C_ChatInfo.InChatMessagingLockdown, and the restrictions PvPMatch and Chat of
+-- C_RestrictedActions: all answered in a match, measured 2026-12-12), so the line is kept in while that
+-- holds and goes out on the first key press after it - or is let go when it grows old, like any line. A
+-- refusal the client did not announce makes the line a failed one, never "said".
 local _, ns = ...
 
 local GuildInvites = {}
@@ -49,8 +57,10 @@ GuildInvites.waiting = {} -- invites sent, the server's answer not yet heard: { 
 GuildInvites.outbox = {}  -- lines for the guild chat, waiting for a key press: { text, at }
 GuildInvites.pending = {} -- invites waiting for a key press: { name, key, asker, at }
 GuildInvites.stats.blocked, GuildInvites.stats.inviteExpired = 0, 0
+GuildInvites.stats.sayHeld = 0 -- lines kept in by the client's chat lockdown (each counted once)
 
 local blockedAt -- GetTime() of the client's last refusal of an action of this addon
+local refusals = 0 -- how many of them: two in one frame are two
 
 local lastAsked = {} -- [name key] = GetTime()
 local lastSaid
@@ -177,6 +187,28 @@ function GuildInvites:Say(text)
     self.outbox[#self.outbox + 1] = { text = text, at = GetTime() }
 end
 
+-- Does the client take chat from an addon right now? Not in its chat lockdown. Asked, never guessed: an
+-- answer that is secret, an error or a client without the question count as "not locked".
+local LOCKS = { "Encounter", "ChallengeMode", "PvPMatch", "Chat" }
+local function chatLocked()
+    local answer = ns.Readable(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown)
+    if answer and answer[1] == true then
+        return true
+    end
+    local actions, kinds = C_RestrictedActions, type(Enum) == "table" and Enum.AddOnRestrictionType or nil
+    if type(actions) == "table" and type(kinds) == "table" then
+        for _, name in ipairs(LOCKS) do
+            if kinds[name] ~= nil then
+                answer = ns.Readable(actions.IsAddOnRestrictionActive, kinds[name])
+                if answer and answer[1] == true then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 local function sayNext()
     local outbox = GuildInvites.outbox
     local now = GetTime()
@@ -187,11 +219,24 @@ local function sayNext()
     if not outbox[1] or (lastSaid and now - lastSaid < SAY_GAP) then
         return
     end
+    if chatLocked() then
+        -- kept in: it goes out on the first key press after the match or the fight, if it is not old by then
+        if not outbox[1].held then
+            outbox[1].held = true
+            GuildInvites.stats.sayHeld = GuildInvites.stats.sayHeld + 1
+            ns:Log("guild_say_held", { text = outbox[1].text })
+        end
+        return
+    end
     local api = (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == "function" and C_ChatInfo.SendChatMessage)
         or (type(SendChatMessage) == "function" and SendChatMessage) or nil
     local line = table.remove(outbox, 1)
     lastSaid = now
+    local before = refusals
     local ok = api ~= nil and pcall(api, line.text, "GUILD")
+    if ok and refusals ~= before then
+        ok = false -- refused by the client, with no error: not said
+    end
     if ok then
         GuildInvites.stats.said = GuildInvites.stats.said + 1
     else
@@ -411,6 +456,7 @@ for _, event in ipairs({ "ADDON_ACTION_FORBIDDEN", "ADDON_ACTION_BLOCKED" }) do
     ns:On(event, function(_, addon)
         if not ns.IsSecret(addon) and addon == ns.name then
             blockedAt = GetTime()
+            refusals = refusals + 1
         end
     end)
 end
@@ -422,7 +468,7 @@ end)
 
 function GuildInvites:Describe()
     return { on = ns:GetOption("guildInvites"), say = ns:GetOption("guildFeedback"), stats = self.stats,
-        waiting = #self.waiting, outbox = #self.outbox, pending = #self.pending }
+        waiting = #self.waiting, outbox = #self.outbox, pending = #self.pending, chatLocked = chatLocked() }
 end
 
 ns:RegisterCommand("ginv", "on|off - when someone in guild chat asks 'can you invite First Last', guild-invite them; 'ginv say on|off' - the answer in the guild chat", function(rest)

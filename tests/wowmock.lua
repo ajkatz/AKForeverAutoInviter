@@ -115,6 +115,7 @@ function Mock.install(options)
     Mock.errors = {}
     Mock.forbidden = 0
     Mock.hardware = false
+    Mock.chatLocked, Mock.lockdownUnsaid = false, false
     Mock.invites = {}
     Mock.guildInvites = {}
     Mock.guildSaid = {}
@@ -283,13 +284,34 @@ function Mock.install(options)
         end }
     G.CanGuildInvite = function() return state.canGuildInvite ~= false end
     -- chat from an addon: only inside a key press on this realm, else the client refuses it
-    G.C_ChatInfo = { SendChatMessage = function(text, kind)
-        if not Mock.hardware then
-            Mock.forbidden = Mock.forbidden + 1
-            error("blocked: chat outside a key press")
-        end
-        Mock.guildSaid[#Mock.guildSaid + 1] = kind .. ": " .. text
+    -- And in the client's chat lockdown (a battleground match, a boss fight: Mock.chatLocked) not even
+    -- there: the client refuses it with ADDON_ACTION_BLOCKED and no Lua error (AKForeverNiceWarstomp in
+    -- Alterac Valley, 2026-12-11). The client says so beforehand - C_ChatInfo.InChatMessagingLockdown and
+    -- the PvPMatch / Chat restrictions, measured there 2026-12-12 - unless Mock.lockdownUnsaid.
+    G.C_ChatInfo = {
+        SendChatMessage = function(text, kind)
+            if not Mock.hardware then
+                Mock.forbidden = Mock.forbidden + 1
+                error("blocked: chat outside a key press")
+            end
+            if Mock.chatLocked then
+                Mock.forbidden = Mock.forbidden + 1
+                Mock.fire("ADDON_ACTION_BLOCKED", "AKForeverAutoInviter", "UNKNOWN()")
+                return
+            end
+            Mock.guildSaid[#Mock.guildSaid + 1] = kind .. ": " .. text
+        end,
+        InChatMessagingLockdown = function()
+            return Mock.chatLocked == true and not Mock.lockdownUnsaid
+        end,
+    }
+    G.Enum = { AddOnRestrictionType = { Combat = 0, Encounter = 1, ChallengeMode = 2, PvPMatch = 3, Map = 4, Chat = 5 } }
+    G.C_RestrictedActions = { IsAddOnRestrictionActive = function(kind)
+        return Mock.chatLocked == true and not Mock.lockdownUnsaid and (kind == 3 or kind == 4 or kind == 5)
     end }
+    if options.noLockdownApi then -- an older client: neither question exists
+        G.C_ChatInfo.InChatMessagingLockdown, G.C_RestrictedActions = nil, nil
+    end
     G.ERR_GUILD_INVITE_S = "You have invited %s to join your guild."
     G.ERR_ALREADY_IN_GUILD_S = "%s is already in a guild."
     G.ERR_ALREADY_INVITED_TO_GUILD_S = "%s has already been invited to a guild."

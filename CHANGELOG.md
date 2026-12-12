@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+*Not yet checked in the game.*
+
+- Guild invites: the answer in the guild chat ("auto invited: First Last" / "could not invite: ...") no longer
+  draws "Interface action failed because of an AddOn" in a battleground or a boss fight. The client takes no
+  chat from an addon while a match or a fight is on, key press or not; the addon now asks the client first,
+  keeps the line in and says it on your first key press afterwards - or lets it go when it is two minutes old.
+- A guild line the client refuses all the same is counted as failed, no longer as said.
+
 ## 0.4.0 (2026-12-07)
 
 *New in this release and not yet checked in the game.*
