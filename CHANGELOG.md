@@ -1,8 +1,26 @@
 # Changelog
 
-## 0.4.1
+## 0.4.1 (2026-12-26)
 
 *Not yet checked in the game.*
+
+- Guild invites: a request in guild chat now brings up the line `/ginvite First Last`, ready to copy. Click
+  the line, press Ctrl+C, then Enter, Ctrl+V, Enter - or type it yourself. The game refused every guild invite
+  the addon sent by itself (from the guild chat line, and on a key press), and it refuses a button that runs
+  `/ginvite` for you just the same ("A macro script has been blocked..."), so no invite ever went out. A
+  `/ginvite` line you send from your own chat box is the one thing it accepts. The little x drops a request,
+  one left alone for two minutes goes away, several wait their turn, and Shift-drag by the words around the
+  line moves the box. It never takes your keyboard before you click the line.
+- "auto invited: First Last" is now said in the guild chat only when the game itself says "You have invited
+  ...". Before, no answer from the game within a few seconds counted as an invite - which is how the guild
+  chat heard of invites that never went out.
+- Keywords in other alphabets now work. A keyword like "порт" did not invite: the addon read the whispered
+  line with tools made for English letters, which could cut a Cyrillic word's last letter in half, missed
+  "Порт" and "ПОРТ", and never found the word inside a longer line. Keywords and "not with" words in Cyrillic,
+  Greek and accented Latin letters now match whatever their case, as a whole line or - with "anywhere in a
+  line" - as a whole word. If such a keyword still does not work after the update, type it in once more.
+- Talk about an invite is no longer taken for a request: "raid invite is up" named a player "Is Up". Lines
+  like "the invite was sent", "invite at 8" or "discord invite link" now name nobody.
 
 - Guild invites: the answer in the guild chat ("auto invited: First Last" / "could not invite: ...") no longer
   draws "Interface action failed because of an AddOn" in a battleground or a boss fight. The client takes no

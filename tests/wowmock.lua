@@ -19,7 +19,28 @@ local FILES = { "Core.lua", "Roster.lua", "Who.lua", "Inviter.lua", "GuildInvite
 ------------------------------------------------------------------------
 local widgetMethods = {}
 
-function widgetMethods.SetPoint(self, ...) self.__points[#self.__points + 1] = { ... } end
+-- A protected frame - a secure button, and the frame it hangs on - may not be shown, hidden, moved or given
+-- an attribute by an addon during a fight: the client refuses it ("Interface action failed because of an
+-- AddOn"). Counted as a forbidden thing, and nothing changes.
+local function lockedOut(self, what)
+    if Mock.combat and self.__protected then
+        Mock.forbidden = Mock.forbidden + 1
+        Mock.refused[#Mock.refused + 1] = what
+        return true
+    end
+    return false
+end
+
+function widgetMethods.SetPoint(self, ...)
+    if lockedOut(self, "SetPoint") then return end
+    self.__points[#self.__points + 1] = { ... }
+end
+function widgetMethods.SetAttribute(self, key, value)
+    if lockedOut(self, "SetAttribute") then return end
+    self.__attributes = self.__attributes or {}
+    self.__attributes[key] = value
+end
+function widgetMethods.GetAttribute(self, key) return self.__attributes and self.__attributes[key] or nil end
 function widgetMethods.ClearAllPoints(self) self.__points = {} end
 function widgetMethods.GetPoint(self, index)
     local p = self.__points[index or 1]
@@ -31,8 +52,14 @@ function widgetMethods.SetWidth(self, w) self.__width = w end
 function widgetMethods.SetHeight(self, h) self.__height = h end
 function widgetMethods.GetWidth(self) return self.__width or 0 end
 function widgetMethods.GetHeight(self) return self.__height or 0 end
-function widgetMethods.Show(self) self.__shown = true; local s = self.__scripts.OnShow; if s then s(self) end end
-function widgetMethods.Hide(self) self.__shown = false; local s = self.__scripts.OnHide; if s then s(self) end end
+function widgetMethods.Show(self)
+    if lockedOut(self, "Show") then return end
+    self.__shown = true; local s = self.__scripts.OnShow; if s then s(self) end
+end
+function widgetMethods.Hide(self)
+    if lockedOut(self, "Hide") then return end
+    self.__shown = false; local s = self.__scripts.OnHide; if s then s(self) end
+end
 function widgetMethods.SetShown(self, shown) if shown then self:Show() else self:Hide() end end
 function widgetMethods.IsShown(self) return self.__shown end
 function widgetMethods.SetScript(self, name, fn) self.__scripts[name] = fn end
@@ -46,7 +73,13 @@ function widgetMethods.GetText(self) return self.__text end
 function widgetMethods.SetChecked(self, on) self.__checked = on and true or false end
 function widgetMethods.GetChecked(self) return self.__checked or false end
 function widgetMethods.HasFocus(self) return self.__focus or false end
-function widgetMethods.SetFocus(self) self.__focus = true end
+function widgetMethods.SetFocus(self)
+    if not self.__focus then
+        self.__focus = true
+        local s = self.__scripts.OnEditFocusGained
+        if s then s(self) end
+    end
+end
 function widgetMethods.ClearFocus(self)
     if self.__focus then
         self.__focus = false
@@ -57,8 +90,11 @@ end
 function widgetMethods.EnableKeyboard(self, on) self.__keyboard = on and true or false end
 function widgetMethods.SetPropagateKeyboardInput(self, on) self.__propagate = on and true or false end
 function widgetMethods.GetPropagateKeyboardInput(self) return self.__propagate or false end
-function widgetMethods.StartMoving() end
-function widgetMethods.StopMovingOrSizing() end
+function widgetMethods.StartMoving(self)
+    if lockedOut(self, "StartMoving") then return end
+    self.__moving = true
+end
+function widgetMethods.StopMovingOrSizing(self) self.__moving = false end
 -- a click: the template's toggle first, then the script
 function widgetMethods.Click(self, button)
     if self.__kind == "CheckButton" then
@@ -115,6 +151,9 @@ function Mock.install(options)
     Mock.errors = {}
     Mock.forbidden = 0
     Mock.hardware = false
+    Mock.secure, Mock.combat, Mock.shift, Mock.ctrl = false, false, false, false
+    Mock.refused = {} -- what the client refused a protected frame during a fight
+    Mock.macros = {}  -- macro lines the client ran for a click on a secure button
     Mock.chatLocked, Mock.lockdownUnsaid = false, false
     Mock.invites = {}
     Mock.guildInvites = {}
@@ -168,7 +207,12 @@ function Mock.install(options)
     G.GetTime = function() return Mock.now end
     G.time = function() return 1760000000 + math.floor(Mock.now - 1000) end
     G.date = os.date
-    G.InCombatLockdown = function() return false end
+    G.InCombatLockdown = function() return Mock.combat == true end
+    G.IsShiftKeyDown = function() return Mock.shift == true end
+    G.IsModifierKeyDown = function() return Mock.shift == true end
+    G.IsControlKeyDown = function() return Mock.ctrl == true end
+    G.ATTRIBUTE_NOOP = ""
+    G.SLASH_GUILD_INVITE1 = "/ginvite"
     G.UIParent = newWidget("Frame", "UIParent")
     G.UISpecialFrames = {}
     G.BackdropTemplateMixin = {}
@@ -181,8 +225,15 @@ function Mock.install(options)
     G.GetNumClasses = function() return #CLASSES end
     G.GetClassInfo = function(id) local c = CLASSES[id]; if c then return c[1], c[2], id end end
     G.C_AddOns = { GetAddOnMetadata = function() return "@project-version@" end }
-    G.CreateFrame = function(kind, name, parent)
+    G.CreateFrame = function(kind, name, parent, template)
         local w = newWidget(kind, name, parent or G.UIParent)
+        w.__template = template
+        if type(template) == "string" and string.find(template, "SecureActionButtonTemplate", 1, true) then
+            w.__protected = true -- and so is what it hangs on, short of the screen itself
+            if parent and parent ~= G.UIParent then
+                parent.__protected = true
+            end
+        end
         if name then
             G[name] = w
             Mock.globalNames[#Mock.globalNames + 1] = name
@@ -273,9 +324,13 @@ function Mock.install(options)
             return m[1], "Member", 1, m[2], m[3]:sub(1, 1) .. m[3]:sub(2):lower(), "Westfall", "", "", true, 0, m[3]
         end
     end
+    -- The guild invite: refused to an addon's own code wherever it calls from - from a chat line (the game,
+    -- 2026-11-13) and inside a key press too (2026-12-11), ADDON_ACTION_FORBIDDEN both times - and to a
+    -- macro line as well, a secure button's included (Mock.runMacro; the game, 2026-12-23). It goes out for
+    -- one thing only: a /ginvite line the player sends from the chat box themself (Mock.typeInChat).
     G.C_GuildInfo = { GuildRoster = function() end,
         Invite = function(name)
-            if not Mock.hardware then
+            if not Mock.secure then
                 Mock.forbidden = Mock.forbidden + 1
                 Mock.fire("ADDON_ACTION_FORBIDDEN", "AKForeverAutoInviter", "UNKNOWN()")
                 return
@@ -423,6 +478,107 @@ function Mock.click(widget)
     Mock.hardware = true
     widget:Click()
     Mock.hardware = false
+end
+
+-- the fight begins or ends: protected frames are locked to addons in between
+function Mock.setCombat(on)
+    Mock.combat = on and true or false
+    Mock.fire(on and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED")
+end
+
+-- The client running a macro line. Only its secure slash commands run untainted there; /ginvite is not one
+-- of them, so its invite is a macro script's call, and refused: "A macro script has been blocked from an action only available to the Blizzard UI"
+-- (MACRO_ACTION_FORBIDDEN - an event that names no addon). The game, 2026-12-23, and three other addons.
+function Mock.runMacro(text)
+    Mock.macros[#Mock.macros + 1] = text
+    if type(text) == "string" and string.match(text, "^/ginvite") then
+        Mock.forbidden = Mock.forbidden + 1
+        Mock.refused[#Mock.refused + 1] = "macro: " .. text
+        Mock.fire("MACRO_ACTION_FORBIDDEN", "UNKNOWN()")
+    end
+end
+
+-- A line the player sends from the chat box themself - typed, or pasted: the client's own /ginvite, and the
+-- one way a guild invite goes out. The server's answer is the test's to give (Mock.system).
+function Mock.typeInChat(text)
+    local name = type(text) == "string" and string.match(text, "^/ginvite%s+(.+)$")
+    if name then
+        Mock.secure = true
+        G.C_GuildInfo.Invite(name)
+        Mock.secure = false
+    end
+end
+
+-- You, at a line to copy: a click on it (the keyboard goes to it, the click lands), then Ctrl+C. Returns
+-- what is on the clipboard: the picked text. Only a line on the screen can be clicked.
+function Mock.copyFrom(box)
+    local frame = box
+    while frame do
+        if frame.__shown == false then
+            error("clicked a line that is not on the screen", 2)
+        end
+        frame = frame.__parent
+    end
+    box:SetFocus()
+    local up = box.__scripts.OnMouseUp
+    if up then up(box, "LeftButton") end
+    local clipboard = box:GetText()
+    Mock.hardware, Mock.ctrl = true, true
+    local down = box.__scripts.OnKeyDown
+    if down then down(box, "C") end
+    Mock.hardware, Mock.ctrl = false, false
+    return clipboard
+end
+
+-- you, typing into a box: the text changes under the addon's hands
+function Mock.typeInto(box, text)
+    box:SetText(text)
+    local changed = box.__scripts.OnTextChanged
+    if changed then changed(box, true) end
+end
+
+-- an attribute the way the client's secure code looks it up: by modifier and mouse button, most exact first
+local function modified(attributes, name, number, shift)
+    local prefix = shift and "shift-" or ""
+    local value = attributes[prefix .. name .. number]
+    if value == nil then value = attributes["*" .. name .. number] end
+    if value == nil then value = attributes[prefix .. name .. "*"] end
+    if value == nil then value = attributes["*" .. name .. "*"] end
+    if value == nil then value = attributes[name] end
+    if value == "" then value = nil end -- ATTRIBUTE_NOOP
+    return value
+end
+
+-- A real click on a secure button, down and up: the addon's PreClick, the button's action run by the client's
+-- own code on the way up, the addon's PostClick. Only a button on the screen can be clicked. `shift`: with
+-- Shift held. Works in a fight - a click is yours, not the addon's.
+function Mock.secureClick(widget, mouseButton, shift)
+    mouseButton = mouseButton or "LeftButton"
+    if not widget or not widget.__protected then
+        error("not a secure button", 2)
+    end
+    local frame = widget
+    while frame do
+        if frame.__shown == false then
+            error("clicked a button that is not on the screen", 2)
+        end
+        frame = frame.__parent
+    end
+    Mock.hardware, Mock.shift = true, shift and true or false
+    local number = mouseButton == "RightButton" and "2" or "1"
+    for _, down in ipairs({ true, false }) do
+        local pre = widget.__scripts.PreClick
+        if pre then pre(widget, mouseButton, down) end
+        if not down then
+            local attributes = widget.__attributes or {}
+            if modified(attributes, "type", number, Mock.shift) == "macro" then
+                Mock.runMacro(modified(attributes, "macrotext", number, Mock.shift))
+            end
+        end
+        local post = widget.__scripts.PostClick
+        if post then post(widget, mouseButton, down) end
+    end
+    Mock.hardware, Mock.shift = false, false
 end
 
 -- a key going down: every frame that takes the keyboard hears it

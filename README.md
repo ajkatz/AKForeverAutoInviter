@@ -19,7 +19,7 @@ Invites whoever says your keyword. For WoW: Forever.
 | Only guild / friends | anyone | `/autoinv only guild\|friends\|both\|none` |
 | Party -> raid | off | `/autoinv raid full` (only to invite a sixth), `/autoinv raid always` (any party you lead), `/autoinv raid off` |
 | Raid assistant | nobody | `/autoinv promote all on`, or a list: `/autoinv promote add Name`, `promote remove Name`, `promote clear` |
-| Guild invites asked for in guild chat | off | `/autoinv ginv on`; the answer in the guild chat: `/autoinv ginv say on\|off` (on) |
+| Guild invites asked for in guild chat (the `/ginvite` line, ready to copy) | off | `/autoinv ginv on`; the answer in the guild chat: `/autoinv ginv say on\|off` (on) |
 
 Guild covers officer chat; say covers yell; `channel` is every numbered channel at once (General, Trade, LFG,
 custom) - the word `channel`, not a channel's name.
@@ -56,9 +56,22 @@ are shared by all your characters; loading one never switches inviting on or off
 ## Guild invites from guild chat
 
 With `/autoinv ginv on`, anyone in guild or officer chat who asks "can you invite First Last" (also
-`ginv First Last`, `guild invite "First Last"`, "please invite my alt First Last to the guild") gets that person
-a guild invite from you at once - if your rank may invite, and they are not on the roster already. "invite
-me" and a bare "inv" name nobody and stay party requests; a line asking for someone else is never one.
+`ginv First Last`, `guild invite "First Last"`, "please invite my alt First Last to the guild") brings up a
+small box with the line **/ginvite First Last** in it - if your rank may invite, and they are not on the
+roster already. Click the line (it is picked whole), press Ctrl+C, then Enter, Ctrl+V, Enter: the line goes
+out from your own chat box, and they get the invite. Typing the line yourself does the same. The box never
+takes your keyboard before you click the line, the little x drops the request, a box left alone for two
+minutes goes away, and several requests wait their turn in it. Shift-drag by the words around the line moves
+it.
+
+Why not one click? The game lets no addon send a guild invite - not from its own code, not from a macro, not
+from a button that runs `/ginvite` for you (each was tried, and each drew the game's "blocked from an action
+only available to the Blizzard UI" error). The one thing it accepts is a `/ginvite` line you send from the
+chat box yourself. If the game ever refuses even that, a `/reload` clears it: some addons leave the chat box
+in a state the game no longer trusts.
+
+"invite me" and a bare "inv" name nobody and stay party requests; a line asking for someone else is never
+one. Talk about an invite - "raid invite is up", "the invite was sent" - names nobody either.
 
 The guild hears how it went - `auto invited: First Last`, or `could not invite: First Last is in a guild` (or
 "already has a guild invite", "is not online", "is already in the guild"), from the server's own answer. An

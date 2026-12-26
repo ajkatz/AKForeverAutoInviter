@@ -30,9 +30,10 @@ says it is invited - no clicking, no typing names.
 - **Raid assistant** for everyone, or just for the names on your list, however they joined.
 - **Setups.** Save the rules as they are under a name - "Raid night", "Questing" - and load them again with one
   click in the window or `/autoinv setup <name>`.
-- **Guild invites from guild chat.** "Can you invite First Last" in guild chat, and First Last gets a guild
-  invite from you - with `auto invited: First Last` or `could not invite: First Last is in a guild` in the guild
-  chat on your next key press.
+- **Guild invites from guild chat.** "Can you invite First Last" in guild chat brings up the line
+  `/ginvite First Last`, ready to copy: Ctrl+C, then Enter, Ctrl+V, Enter, and they get a guild invite from you
+  (the game lets no addon and no macro send one) - with `auto invited: First Last` or `could not invite: First Last is in a guild` in the guild chat on your
+  next key press.
 - **Never in your way.** It invites only when you lead (or are on your own), skips whoever is already in your
   group, and tells you in your chat whom it invited - and why it passed on someone who whispered you.
 

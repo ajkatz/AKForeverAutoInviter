@@ -46,8 +46,31 @@ local function plain(text)
     return (string.gsub(text, "|H.-|h(.-)|h", "%1"))
 end
 
+-- Small letters in any alphabet, and classes spelled out in bytes: see "Text in any alphabet" in Core.lua
+-- (field report 2026-12-26: the keyword "порт" did not invite).
 local function clean(text)
-    return string.lower(plain(text))
+    return ns.Lower(plain(text))
+end
+
+-- what may stand around a keyword that is the whole line: ASCII spaces, punctuation and control bytes
+local EDGE = "[\1-\47\58-\64\91-\96\123-\127]"
+local BARE = "^" .. EDGE .. "*(.-)" .. EDGE .. "*$"
+
+-- a word with the pattern characters in it made plain
+local function literal(word)
+    return (string.gsub(word, "[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
+end
+
+-- the word as a pattern: a whole word wherever it starts / ends in a letter or a digit
+local function wordPattern(word)
+    local pattern = literal(word)
+    if string.find(word, "^[" .. ns.WORD .. "]") then
+        pattern = "%f[" .. ns.WORD .. "]" .. pattern
+    end
+    if string.find(word, "[" .. ns.WORD .. "]$") then
+        pattern = pattern .. "%f[^" .. ns.WORD .. "]"
+    end
+    return pattern
 end
 
 function Inviter:Matches(text)
@@ -55,19 +78,16 @@ function Inviter:Matches(text)
         return false
     end
     local line = clean(text)
-    local bare = string.match(line, "^[%s%p]*(.-)[%s%p]*$") or line
+    local bare = string.match(line, BARE) or line
     local anywhere = ns:GetOption("anywhere")
     for _, keyword in ipairs(ns:GetOption("keywords")) do
-        local word = string.lower(keyword)
+        local word = ns.Lower(keyword)
         if word ~= "" then
             if bare == word then
                 return true
             end
-            if anywhere then
-                local escaped = string.gsub(word, "%p", "%%%0")
-                if string.find(line, "%f[%w]" .. escaped .. "%f[%W]") then
-                    return true
-                end
+            if anywhere and string.find(line, wordPattern(word)) then
+                return true
             end
         end
     end
@@ -79,22 +99,11 @@ end
 -- Enchanter", but not those who want the enchanter in Ironforge). A line that matched a keyword and holds one
 -- of these words, as a whole word, is turned away with the word as its reason. Case aside - except a word
 -- typed in CAPITALS, which counts only in capitals (the user's pick, 2026-12-07): "IF" is the city, "if" is
--- in every other line. The list keeps a word as it is matched: small letters, or the capitals typed.
+-- in every other line. The list keeps a word as it is matched: small letters, or the capitals typed. The
+-- capitals rule goes by the English letters of a word; a word in another alphabet counts whatever its case.
 ------------------------------------------------------------------------
 local function capitals(word)
-    return string.find(word, "%a") ~= nil and word == string.upper(word)
-end
-
--- the word as a pattern: a whole word wherever it starts / ends in a letter or a digit
-local function wordPattern(word)
-    local pattern = string.gsub(word, "%p", "%%%0")
-    if string.find(word, "^%w") then
-        pattern = "%f[%w]" .. pattern
-    end
-    if string.find(word, "%w$") then
-        pattern = pattern .. "%f[%W]"
-    end
-    return pattern
+    return string.find(word, "[A-Z]") ~= nil and string.find(word, "[a-z]") == nil
 end
 
 -- the exclusion word this line holds, or nil
@@ -104,7 +113,7 @@ function Inviter:Excluded(text)
         return nil
     end
     local shown = plain(text)
-    local lowered = string.lower(shown)
+    local lowered = ns.Lower(shown)
     for _, word in ipairs(list) do
         if type(word) == "string" and word ~= "" then
             if string.find(capitals(word) and shown or lowered, wordPattern(word)) then
@@ -119,9 +128,9 @@ end
 function Inviter:SetExclusions(text)
     local list, seen = {}, {}
     for word in string.gmatch(type(text) == "string" and text or "", "[^,]+") do
-        word = string.match(word, "^%s*(.-)%s*$")
+        word = ns.Trim(word)
         if not capitals(word) then
-            word = string.lower(word)
+            word = ns.Lower(word)
         end
         if word ~= "" and not seen[word] then
             seen[word] = true
@@ -759,9 +768,9 @@ ns:RegisterCommand("status", "the rules in one line", say)
 ns:RegisterCommand("keywords", "<word, word ...> - the keywords, comma separated", function(rest)
     local list = {}
     for word in string.gmatch(rest, "[^,]+") do
-        word = string.match(word, "^%s*(.-)%s*$")
+        word = ns.Trim(word)
         if word ~= "" then
-            list[#list + 1] = string.lower(word)
+            list[#list + 1] = ns.Lower(word)
         end
     end
     if #list == 0 then
@@ -773,7 +782,7 @@ ns:RegisterCommand("keywords", "<word, word ...> - the keywords, comma separated
 end)
 
 ns:RegisterCommand("exclude", "<word, word ...> - a keyword line holding one of these words is turned away; a word in CAPITALS counts only in capitals; 'off' clears them", function(rest)
-    local typed = string.match(rest or "", "^%s*(.-)%s*$")
+    local typed = ns.Trim(rest or "")
     if typed == "" then
         local list = ns:GetOption("exclude")
         ns:Print(#list > 0 and ("not with: " .. table.concat(list, ", "))
@@ -1005,6 +1014,7 @@ ns:RegisterCommand("diag", "write a report into the saved file (and say the shor
         version = ns.version, at = time(), character = ns.characterKey, savedState = ns.savedStateSource,
         summary = Inviter:Summary(), stats = Inviter.stats, who = ns.Who:Describe(), roster = ns.Roster.stats, promote = ns.Promote:Describe(),
         guildInvites = ns.GuildInvites and ns.GuildInvites:Describe() or nil, channels = Inviter:DescribeChannels(),
+        text = ns.TextTable(),
         unknownEvents = ns.unknownEvents, blocked = ns.blocked, errors = errors, log = ns.sessionLog,
     }
     local who = ns.Who.stats

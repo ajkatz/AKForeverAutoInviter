@@ -156,9 +156,9 @@ local function build()
     controls.keywords = inputBox(panel, 150, PAD + 74, y + 3, function(text)
         local list = {}
         for word in string.gmatch(text, "[^,]+") do
-            word = string.match(word, "^%s*(.-)%s*$")
+            word = ns.Trim(word)
             if word ~= "" then
-                list[#list + 1] = string.lower(word)
+                list[#list + 1] = ns.Lower(word)
             end
         end
         if #list > 0 then
@@ -280,7 +280,7 @@ local function build()
     y = y - ROW - 2
 
     heading(panel, "Guild", y)
-    controls.guildInvites = checkbox(panel, "invite whom guild chat asks for (\"invite First Last\")", PAD + 52, y + 4, function(on)
+    controls.guildInvites = checkbox(panel, "the /ginvite line, for whom guild chat asks", PAD + 52, y + 4, function(on)
         ns:SetOption("guildInvites", on)
     end)
     y = y - ROW - 2

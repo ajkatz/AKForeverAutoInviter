@@ -126,6 +126,91 @@ scenario("keywords can be replaced", function()
     equal(Mock.invites[1], "B-Two")
 end)
 
+-- The same checks under each C character table this Lua can be given: the plain one, and the Windows ones a
+-- client may run with - Lua's %w %s %p and string.lower go by that table, not by the text (os.setlocale; a
+-- table this machine lacks is left out, the plain one is always there).
+local function underEachTable(fn)
+    local tried = {}
+    for _, name in ipairs({ "C", ".1251", ".1252" }) do
+        if os.setlocale(name, "ctype") then
+            tried[#tried + 1] = name
+            local ok, err = xpcall(fn, debug.traceback, name)
+            os.setlocale("C", "ctype")
+            if not ok then
+                error("under the character table " .. name .. ": " .. tostring(err), 0)
+            end
+        end
+    end
+    return tried
+end
+
+scenario("a keyword in another alphabet (field report 2026-12-26: 'порт' did not invite): the whole line in any case and with punctuation around it, a word in a longer line with 'anywhere', never a part of a word - the same under the plain character table and the Windows ones", function()
+    local tried = underEachTable(function(name)
+        local ns = start()
+        Mock.slash("keywords порт, ИНВАЙТ")
+        equal(table.concat(ns:GetOption("keywords"), "|"), "порт|инвайт", "kept in small letters, every byte whole")
+        whisper("порт", "A-One")
+        whisper("Порт", "B-Two")
+        whisper("ПОРТ!", "C-Three")
+        whisper("  порт?  ", "D-Four")
+        whisper("инвайт", "E-Five")
+        equal(#Mock.invites, 5, "the keyword as the whole line, case and punctuation aside")
+        whisper("портал", "F-Six")
+        whisper("спорт", "G-Seven")
+        whisper("можно порт в шаттрат", "H-Eight")
+        equal(#Mock.invites, 5, "not a part of a word, and not in a longer line without 'anywhere'")
+        Mock.slash("anywhere on")
+        whisper("можно порт в шаттрат", "H-Eight")
+        whisper("Нужен ПОРТ, плиз", "I-Nine")
+        whisper("портал нужен", "J-Ten")
+        whisper("транспорт", "K-Eleven")
+        equal(#Mock.invites, 7, "a word in a line, not a part of a word")
+        equal(Mock.invites[7], "I-Nine")
+        -- English keywords are as they were
+        Mock.slash("keywords inv")
+        whisper("INV!", "L-Twelve")
+        whisper("invent", "M-Thirteen")
+        whisper("can you inv me", "N-Fourteen")
+        equal(#Mock.invites, 9)
+        -- a keyword ending in a letter whose last byte a Windows table takes for a space (capital Р): typed
+        -- as a command and into the window's box, it stays whole
+        Mock.slash("keywords ТАКСИ Р")
+        equal(table.concat(ns:GetOption("keywords"), "|"), "такси р")
+        Mock.slash("")
+        local box = ns.Panel.controls.keywords
+        box:SetFocus(); box:SetText("Порт , ТАКСИ Р"); box:ClearFocus()
+        equal(table.concat(ns:GetOption("keywords"), "|"), "порт|такси р")
+        -- an exclusion word in another alphabet: a whole word, whatever its case
+        Mock.slash("keywords лфг")
+        Mock.slash("exclude Оргриммар")
+        equal(ns:GetOption("exclude")[1], "оргриммар")
+        whisper("лфг в ОРГРИММАР", "O-Fifteen")
+        equal(#Mock.invites, 9, "turned away")
+        equal(lastDecision(ns).reason, 'their line said "оргриммар"')
+        whisper("лфг в оргриммаре", "P-Sixteen")
+        equal(#Mock.invites, 10, "another word: invited")
+        -- what this client's table does is in the saved file, for the next report
+        equal(type(ns.db.text), "table")
+        equal(ns.db.text.punct130, name ~= "C", "the table's own answer, kept")
+    end)
+    equal(tried[1], "C", "the plain table at the least")
+end)
+
+scenario("small letters in any alphabet: English, accented Latin, Cyrillic, Greek - and nothing else is touched", function()
+    local ns = start()
+    local L = ns.Lower
+    equal(L("LFG Dm 123"), "lfg dm 123")
+    equal(L("ÀÉÎÕÜ × Þ ß ÿ"), "àéîõü × þ ß ÿ", "the times sign is no letter")
+    equal(L("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"), "абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+    equal(L("ЇЄІҐ Ў"), "їєіґ ў", "Ukrainian and Belarusian letters")
+    equal(L("ΑΩ ΠΣ"), "αω πσ")
+    equal(L("中文 한국어 😀 ½"), "中文 한국어 😀 ½", "left as they are")
+    equal(L("уже маленькие"), "уже маленькие")
+    equal(L(nil), nil)
+    equal(ns.Trim("  Р \t"), "Р")
+    equal(ns.Trim(""), "")
+end)
+
 scenario("a keyword line holding an exclusion word is turned away, the word as the reason", function()
     local ns = start()
     Mock.slash("keywords lf enchanter")
@@ -661,6 +746,27 @@ end)
 
 local function guild(text, sender) Mock.chat("CHAT_MSG_GUILD", text, sender) end
 
+-- the copy box of a guild invite request: whether it is on the screen, the line in it - and you at it
+local function boxUp(ns)
+    local holder = ns.GuildInvites.holder
+    return holder ~= nil and holder:IsShown() == true
+end
+local function boxLine(ns) return ns.GuildInvites.box:GetText() end
+-- you: a click on the line, Ctrl+C - then Enter, Ctrl+V, Enter in the chat. The server's answer is not yours.
+local function pasteInvite(ns)
+    local line = Mock.copyFrom(ns.GuildInvites.box)
+    Mock.advance(0.5) -- the keyboard is the game's again by now
+    Mock.typeInChat(line)
+    return line
+end
+-- ... and the server saying yes to it
+local function sendInvite(ns)
+    local line = pasteInvite(ns)
+    local name = string.gsub(string.match(line, "^/ginvite (.+)$"), " ", "-")
+    Mock.system("You have invited " .. name .. " to join your guild.")
+end
+local function dropInvite(ns) Mock.click(ns.GuildInvites.close) end
+
 scenario("guild invite requests: the name after 'invite' - quoted or the next one or two words - and nothing when no one is named", function()
     local ns = start()
     local P = ns.GuildInvites.Parse
@@ -682,61 +788,250 @@ scenario("guild invite requests: the name after 'invite' - quoted or the next on
     equal(P("could not invite: Purr Gola is in a guild"), nil, "another member's answer")
 end)
 
-scenario("off until switched on; then anyone in guild or officer chat asking 'can you invite First Last' sends the guild invite on your next key press (the client refuses it outside one)", function()
+scenario("talk about an invite names nobody: 'raid invite is up', 'the invite was sent', 'invite at 8' are no requests (the game, 2026-12-11: 'Is Up' was taken for a player)", function()
+    local ns = start()
+    local P = ns.GuildInvites.Parse
+    equal(P("raid invite is up"), nil)
+    equal(P("invite is up"), nil)
+    equal(P("Invite up"), nil)
+    equal(P("the invite was sent"), nil)
+    equal(P("guild invite is going out at 8"), nil)
+    equal(P("did the invite go out"), nil)
+    equal(P("invite sent"), nil)
+    equal(P("invite at 8 server time"), nil)
+    equal(P("invite for the raid tonight"), nil, "a word that ends a name cannot start one")
+    equal(P("invite when you can"), nil)
+    equal(P("discord invite link pls"), nil)
+    equal(P("invite not working?"), nil)
+    -- a name still is one, with such a word behind it or in quotes
+    equal(P("invite Bob is he on"), "Bob", "the name ends at such a word")
+    equal(P("can you invite Purr Gola when you are up"), "Purr Gola")
+    equal(P("can you send a guild invite to Purr Gola"), "Purr Gola")
+    equal(P("invite Will Turner"), "Will Turner", "a word that is also a first name stays a name")
+    equal(P('invite "Is Up"'), "Is Up", "in quotes it is a name, whatever the words")
+    -- and no button comes up for it
+    Mock.slash("ginv on")
+    guild("raid invite is up", "Guild-Mate")
+    Mock.key("Q")
+    equal(#Mock.guildInvites, 0)
+    check(not boxUp(ns), "no box")
+    equal(ns.GuildInvites.stats.requests, 0, "not even counted as a request")
+end)
+
+scenario("off until switched on; then anyone in guild or officer chat asking 'can you invite First Last' brings up the line '/ginvite First Last' to copy - you paste it into the chat, and the server's answer makes it an invite. The addon never calls for one and makes no macro (the client refused the call from the chat line, 2026-11-13, and inside a key press, 2026-12-11, and a secure button's macro, 2026-12-23)", function()
     local ns = start()
     guild("can you invite Purr Gola", "Guild-Mate")
     Mock.key("Q")
     equal(#Mock.guildInvites, 0, "off by default")
+    check(not boxUp(ns), "and no box")
     Mock.slash("ginv on")
     guild("can you invite Purr Gola", "Guild-Mate")
     equal(#Mock.guildInvites, 0, "not from the chat line itself")
-    equal(Mock.forbidden, 0, "and not even tried there")
-    check(printed("goes out on your next key press"), "said in your chat")
-    Mock.key("W")
-    equal(Mock.guildInvites[1], "Purr Gola", "the key press sends it")
+    Mock.key("W"); Mock.advance(2); Mock.key("E")
+    equal(#Mock.guildInvites, 0, "nor on a key press")
+    equal(Mock.forbidden, 0, "and not even tried: the client would refuse it")
+    check(printed("click the line in the box, Ctrl+C - then Enter, Ctrl+V, Enter. Or type /ginvite Purr Gola"), "said in your chat")
+    check(boxUp(ns), "the box is up")
+    equal(boxLine(ns), "/ginvite Purr Gola", "the client's own command, the name whole")
+    equal(ns.GuildInvites.holder.top:GetText(), "Guild invite - asked by Guild Mate")
+    equal(ns.GuildInvites.holder.bottom:GetText(), "click the line, Ctrl+C - then Enter, Ctrl+V, Enter")
+    check(not ns.GuildInvites.box:HasFocus(), "it has not taken the keyboard")
+    equal(ns.GuildInvites.box:GetScript("OnKeyDown"), nil, "and hears no key of yours")
+    -- nothing the client guards: no secure button, no macro
+    for _, frame in ipairs(Mock.frames) do
+        check(not frame.__protected, "a protected frame: " .. tostring(frame.__name))
+    end
+    equal(#ns.db.recent, 0, "nothing claimed yet")
+    local line = pasteInvite(ns)
+    equal(line, "/ginvite Purr Gola", "what was on the clipboard")
+    equal(Mock.guildInvites[1], "Purr Gola", "your own line sends it")
+    check(not ns.GuildInvites.box:HasFocus(), "the keyboard is the game's again after the copy")
+    check(boxUp(ns), "the box stays until the game answers")
+    equal(ns.GuildInvites.holder.bottom:GetText(), "copied - now Enter, Ctrl+V, Enter")
+    equal(ns.GuildInvites.stats.invited, 0, "a line sent is not yet an invite")
+    Mock.system("You have invited Purr-Gola to join your guild.")
+    check(not boxUp(ns), "the game said so: the box is away")
     check(printed("guild-invited Purr Gola - asked by Guild Mate"), "said in your chat")
     equal(lastDecision(ns).source, "guildInvite"); equal(lastDecision(ns).outcome, "invited")
+    equal(ns.GuildInvites.stats.invited, 1)
     Mock.chat("CHAT_MSG_OFFICER", 'ginv "Purr Rogie"', "Officer-One")
-    Mock.key("E")
-    equal(Mock.guildInvites[2], "Purr Rogie", "officer chat too")
+    equal(boxLine(ns), "/ginvite Purr Rogie", "officer chat too")
+    -- typed by hand instead of copied: the same to the addon
+    Mock.typeInChat("/ginvite Purr Rogie")
+    Mock.system("You have invited Purr-Rogie to join your guild.")
+    equal(Mock.guildInvites[2], "Purr Rogie")
+    equal(ns.GuildInvites.stats.invited, 2)
+    check(not boxUp(ns), "away again")
     equal(Mock.forbidden, 0)
+    equal(#Mock.macros, 0, "no macro was run")
     -- no party invite came of either line, though guild chat is not even a party source here
     equal(#Mock.invites, 0)
     check(ns.Inviter:Summary():find("guild invites from guild chat", 1, true))
+    equal(ns.GuildInvites:Describe().box.slash, "/ginvite", "the report names the command")
 end)
 
-scenario("the answer goes to the guild chat on your next key press: 'auto invited: First Last', or 'could not invite: First Last is in a guild' from the server's word", function()
+scenario("the copy box: the line cannot be typed over, the x drops the request, one left alone for two minutes goes away, the others wait their turn, and switching guild invites off clears it - none of it said in the guild chat, none of it an invite", function()
     local ns = start()
     Mock.slash("ginv on")
     guild("can you invite Purr Gola", "Guild-Mate")
-    Mock.key("Q") -- the invite
+    guild("ginv Thrall Smith", "Other-Mate")
+    equal(boxLine(ns), "/ginvite Purr Gola", "the first one asked for")
+    check(ns.GuildInvites.holder.top:GetText():find("+1 waiting", 1, true), ns.GuildInvites.holder.top:GetText())
+    check(printed("it waits its turn in the box. Or type /ginvite Thrall Smith"), "said in your chat")
+    -- a click on the line: the keyboard, the line picked whole; what you type does not stay
+    local box = ns.GuildInvites.box
+    box:SetFocus()
+    equal(ns.GuildInvites.holder.bottom:GetText(), "Ctrl+C - then Enter, Ctrl+V, Enter")
+    Mock.typeInto(box, "/ginvite Purr Golx")
+    equal(boxLine(ns), "/ginvite Purr Gola", "typed over: put back")
+    box:GetScript("OnEscapePressed")(box)
+    check(not box:HasFocus(), "Escape gives the keyboard back")
+    equal(box:GetScript("OnKeyDown"), nil, "and no key is heard any more")
+    check(boxUp(ns), "the request still waits")
+    dropInvite(ns)
+    equal(lastDecision(ns).outcome, "skipped"); equal(lastDecision(ns).reason, "you passed on it")
+    equal(ns.GuildInvites.stats.dropped, 1)
+    equal(boxLine(ns), "/ginvite Thrall Smith", "the next one")
+    check(not ns.GuildInvites.holder.top:GetText():find("waiting", 1, true), "nobody behind it")
+    check(not box:HasFocus(), "and the next line does not take the keyboard")
+    Mock.advance(125)
+    check(not boxUp(ns), "left alone: away")
+    equal(ns.GuildInvites.stats.inviteExpired, 1)
+    check(printed("not sent within 2 minutes"), "said in your chat")
+    Mock.key("Q"); Mock.advance(2); Mock.key("W")
+    equal(#Mock.guildSaid, 0, "the guild chat hears of neither")
+    equal(#Mock.guildInvites, 0)
+    equal(ns.GuildInvites.stats.invited, 0)
+    -- the two minutes start when a request comes into the box, not when it was asked for - and again when you copy
+    guild("ginv First One", "Guild-Mate")
+    guild("ginv Second One", "Guild-Mate")
+    Mock.advance(100)
+    sendInvite(ns)
+    equal(Mock.guildInvites[1], "First One")
+    Mock.advance(100)
+    check(boxUp(ns)); equal(boxLine(ns), "/ginvite Second One", "100 s in the box: still there")
+    Mock.copyFrom(box)
+    Mock.advance(100)
+    check(boxUp(ns), "copied 100 s ago: still there")
+    Mock.advance(30)
+    check(not boxUp(ns), "copied, never answered: away")
+    check(printed("the line was copied, but the game gave no answer within 2 minutes"), "said in your chat")
+    equal(ns.GuildInvites.stats.invited, 1, "and no invite claimed for it")
+    guild("ginv Third One", "Guild-Mate")
+    check(boxUp(ns))
+    Mock.slash("ginv off")
+    check(not boxUp(ns), "switched off: the box is away")
+    equal(#ns.GuildInvites.pending, 0)
+    -- more than eight waiting: the ninth is turned away
+    Mock.slash("ginv on")
+    for index = 1, 9 do
+        guild("ginv Member " .. string.char(64 + index) .. "x", "Guild-Mate")
+    end
+    equal(#ns.GuildInvites.pending, 8)
+    check(printed("too many guild invites are waiting"), "said in your chat")
+    -- what became of each request is in the saved file as it happens
+    local events = ns.db.guildButton.events
+    equal(events[1].what, "shown"); equal(events[1].name, "Purr Gola")
+    equal(events[2].what, "picked")
+    equal(events[3].what, "dropped")
+    equal(Mock.forbidden, 0)
+end)
+
+scenario("Shift-drag by the copy box's words moves it, and the place is kept; a drag without Shift moves nothing", function()
+    local ns = start()
+    Mock.slash("ginv on")
+    guild("can you invite Purr Gola", "Guild-Mate")
+    local holder = ns.GuildInvites.holder
+    equal(holder:GetPoint(1), "TOP", "top of the screen to begin with")
+    holder:GetScript("OnDragStart")(holder)
+    check(not holder.__moving, "no Shift: it stays")
+    holder:GetScript("OnDragStop")(holder)
+    equal(ns.db.guildButton.at, nil, "and no place is saved")
+    Mock.shift = true
+    holder:GetScript("OnDragStart")(holder)
+    Mock.shift = false
+    check(holder.__moving, "Shift held: it moves")
+    holder:ClearAllPoints(); holder:SetPoint("CENTER", UIParent, "CENTER", 40, -60) -- where the drag left it
+    holder:GetScript("OnDragStop")(holder)
+    equal(ns.db.guildButton.at[1], "CENTER"); equal(ns.db.guildButton.at[3], 40); equal(ns.db.guildButton.at[4], -60)
+    -- the next session puts it there
+    local db = ns.db
+    ns = start({ db = db })
+    Mock.slash("ginv on")
+    guild("can you invite Thrall Smith", "Guild-Mate")
+    local point, _, _, x, y = ns.GuildInvites.holder:GetPoint(1)
+    equal(point, "CENTER"); equal(x, 40); equal(y, -60)
+end)
+
+scenario("a fight changes nothing: the copy box is no protected frame - it comes up, is copied from and goes away in a fight, and nothing is tried that the client would refuse", function()
+    local ns = start()
+    Mock.slash("ginv on")
+    Mock.setCombat(true)
+    guild("can you invite Purr Gola", "Guild-Mate")
+    check(boxUp(ns), "the box, in the fight")
+    sendInvite(ns)
+    equal(Mock.guildInvites[1], "Purr Gola")
+    check(not boxUp(ns), "and away again")
+    guild("ginv Thrall Smith", "Other-Mate")
+    check(boxUp(ns))
+    dropInvite(ns)
+    check(not boxUp(ns), "dropped in the fight")
+    Mock.setCombat(false)
+    equal(Mock.forbidden, 0, "nothing refused: " .. table.concat(Mock.refused, ", "))
+end)
+
+scenario("the answer goes to the guild chat on your next key press: 'auto invited: First Last', or 'could not invite: First Last is in a guild' - the server's word, and only the server's word", function()
+    local ns = start()
+    Mock.slash("ginv on")
+    guild("can you invite Purr Gola", "Guild-Mate")
+    pasteInvite(ns)
     Mock.system("You have invited Purr-Gola to join your guild.")
     equal(#Mock.guildSaid, 0, "nothing said without a key press")
     equal(Mock.forbidden, 0, "and nothing tried outside one")
     Mock.key("W")
     equal(Mock.guildSaid[1], "GUILD: auto invited: Purr Gola")
     guild("invite Thrall Smith please", "Guild-Mate")
-    Mock.key("Z")
+    pasteInvite(ns)
     Mock.system("Thrall-Smith is already in a guild.")
     Mock.advance(2)
     Mock.key("A")
     equal(Mock.guildSaid[2], "GUILD: could not invite: Thrall Smith is in a guild")
     check(printed("did not go through: in a guild"), "said in your chat too")
     equal(lastDecision(ns).outcome, "skipped")
-    -- no answer from the server in time: taken as sent
+    check(not boxUp(ns), "answered: the box is away")
+    -- no answer from the server: never taken as sent (twice it was, and twice nobody had been invited)
     guild("ginv Quiet One", "Guild-Mate")
-    Mock.key("C")
+    pasteInvite(ns)
     Mock.advance(5)
     Mock.key("S")
-    equal(Mock.guildSaid[3], "GUILD: auto invited: Quiet One")
-    -- an invite nobody pressed a key for is let go after two minutes - no invite, nothing claimed
-    guild("ginv Late One", "Guild-Mate")
-    Mock.advance(135)
-    Mock.key("D")
-    equal(#Mock.guildSaid, 3, "too late: let go")
-    equal(Mock.guildInvites[#Mock.guildInvites], "Quiet One", "Late One was never invited")
-    equal(ns.GuildInvites.stats.inviteExpired, 1)
-    check(printed("no key press within 2 minutes"))
+    equal(#Mock.guildSaid, 2, "silence is no invite")
+    check(boxUp(ns), "the request still waits for the game's word")
+    Mock.advance(130); Mock.key("D")
+    equal(#Mock.guildSaid, 2, "let go: nothing claimed")
+    equal(ns.GuildInvites.stats.invited, 1)
+    equal(lastDecision(ns).outcome, "skipped")
+    -- asked for by one name, sent by you with both: the server's line still finds the request
+    guild("can you invite Tauri", "Guild-Mate")
+    equal(boxLine(ns), "/ginvite Tauri")
+    Mock.typeInChat("/ginvite Tauri Hoof")
+    Mock.system("You have invited Tauri-Hoof to join your guild.")
+    Mock.advance(2); Mock.key("F")
+    equal(Mock.guildSaid[3], "GUILD: auto invited: Tauri")
+    -- a name the server does not know
+    guild("can you invite Absent Minded", "Guild-Mate")
+    pasteInvite(ns)
+    Mock.system('"Absent Minded" not found.')
+    Mock.advance(2); Mock.key("G")
+    equal(Mock.guildSaid[4], "GUILD: could not invite: Absent Minded is not online")
+    -- a line of the game about them in words the addon does not know: kept in the saved file, nothing claimed
+    guild("can you invite Odd Answer", "Guild-Mate")
+    pasteInvite(ns)
+    Mock.system("Odd-Answer cannot be invited right now.")
+    local events = ns.db.guildButton.events
+    equal(events[#events].what, "unmatched"); equal(events[#events].text, "Odd-Answer cannot be invited right now.")
+    Mock.advance(2); Mock.key("H")
+    equal(#Mock.guildSaid, 4)
+    check(boxUp(ns), "and the request still waits")
     equal(Mock.forbidden, 0)
 end)
 
@@ -744,7 +1039,7 @@ scenario("a battleground match or a boss fight: the client takes no chat from an
     local ns = start()
     Mock.slash("ginv on")
     guild("can you invite Purr Gola", "Guild-Mate")
-    Mock.key("Q") -- the invite: no chat, it goes out
+    pasteInvite(ns) -- the invite: your own line, no chat from the addon
     Mock.system("You have invited Purr-Gola to join your guild.")
     Mock.chatLocked = true
     Mock.key("W")
@@ -762,7 +1057,7 @@ scenario("a battleground match or a boss fight: the client takes no chat from an
     equal(ns.GuildInvites:Describe().chatLocked, false)
     -- a match that outlasts the line: let go like any line nobody pressed a key for
     guild("can you invite Thrall Smith", "Guild-Mate")
-    Mock.key("Z")
+    pasteInvite(ns)
     Mock.system("You have invited Thrall-Smith to join your guild.")
     Mock.chatLocked = true
     Mock.advance(2); Mock.key("S")
@@ -776,7 +1071,7 @@ scenario("a client that refuses the guild line without having named a lockdown, 
     local ns = start()
     Mock.slash("ginv on")
     guild("can you invite Purr Gola", "Guild-Mate")
-    Mock.key("Q")
+    pasteInvite(ns)
     Mock.system("You have invited Purr-Gola to join your guild.")
     Mock.chatLocked, Mock.lockdownUnsaid = true, true
     Mock.key("W")
@@ -791,46 +1086,32 @@ scenario("a client that refuses the guild line without having named a lockdown, 
     ns = start({ noLockdownApi = true })
     Mock.slash("ginv on")
     guild("can you invite Purr Gola", "Guild-Mate")
-    Mock.key("Q")
+    pasteInvite(ns)
     Mock.system("You have invited Purr-Gola to join your guild.")
     Mock.key("W")
     equal(Mock.guildSaid[1], "GUILD: auto invited: Purr Gola")
     equal(ns.GuildInvites:Describe().chatLocked, false)
 end)
 
-scenario("the client refuses the invite (ADDON_ACTION_FORBIDDEN): a failed invite, said so - never 'auto invited' (the game, 2026-11-13: refused, no answer, and the guild chat heard 'auto invited')", function()
+scenario("the client refuses a guild invite to a macro as it does to an addon (the game, 2026-12-23: the old button's '/ginvite' macro drew \"A macro script has been blocked\" - the addon heard nothing of it and counted an invite): a refusal the addon never hears of cannot become 'auto invited'", function()
     local ns = start()
     Mock.slash("ginv on")
-    -- refused during the call, inside the key press (a client stricter than this one)
-    local realInvite = C_GuildInfo.Invite
-    C_GuildInfo.Invite = function(name) Mock.fire("ADDON_ACTION_FORBIDDEN", "AKForeverAutoInviter", "UNKNOWN()") end
     guild("can you invite Moon Walker", "Other-Mate")
-    Mock.key("Q")
-    equal(lastDecision(ns).outcome, "skipped")
-    check(printed("the game blocked the invite"), "said in your chat")
-    Mock.advance(5); Mock.key("W")
-    equal(Mock.guildSaid[1], "GUILD: could not invite: Moon Walker - the game blocked it")
-    -- refused a moment after the call (the event comes late): no 'auto invited' when the silence runs out
-    C_GuildInfo.Invite = realInvite
-    guild("can you invite Other Person", "Other-Mate")
-    Mock.advance(2); Mock.key("E")
-    equal(Mock.guildInvites[#Mock.guildInvites], "Other Person")
-    Mock.advance(1)
-    Mock.fire("ADDON_ACTION_FORBIDDEN", "AKForeverAutoInviter", "UNKNOWN()")
-    Mock.advance(5); Mock.key("R")
-    Mock.advance(2); Mock.key("T")
-    for _, line in ipairs(Mock.guildSaid) do
-        check(not line:find("auto invited", 1, true), "never claimed: " .. line)
-    end
-    equal(Mock.guildSaid[2], "GUILD: could not invite: Other Person - the game blocked it")
-    equal(ns.GuildInvites.stats.blocked, 2)
+    -- what the old button did for your click: refused, and the refusal names no addon
+    Mock.runMacro("/ginvite Moon Walker")
+    equal(Mock.forbidden, 1, "refused")
+    Mock.forbidden = 0
+    equal(#Mock.guildInvites, 0, "no invite went out")
+    Mock.advance(10); Mock.key("W"); Mock.advance(2); Mock.key("E")
+    equal(#Mock.guildSaid, 0, "and none is claimed in the guild chat")
+    equal(ns.GuildInvites.stats.invited, 0)
+    check(boxUp(ns), "the request still waits for a line of yours")
+    equal(#Mock.macros, 1, "the one macro was the test's own")
     -- another addon's refusal changes nothing
-    guild("can you invite Third Person", "Other-Mate")
-    Mock.advance(2); Mock.key("Y")
     Mock.fire("ADDON_ACTION_FORBIDDEN", "SomeOtherAddon", "UNKNOWN()")
-    Mock.advance(5); Mock.key("U")
-    Mock.advance(2); Mock.key("I")
-    equal(Mock.guildSaid[3], "GUILD: auto invited: Third Person")
+    sendInvite(ns)
+    Mock.advance(2); Mock.key("R")
+    equal(Mock.guildSaid[1], "GUILD: auto invited: Moon Walker")
 end)
 
 scenario("not sent: already in your guild, your rank may not invite, yourself, your own lines, a repeat within a minute - said in the guild chat where it helps; 'ginv say off' keeps quiet", function()
@@ -847,16 +1128,18 @@ scenario("not sent: already in your guild, your rank may not invite, yourself, y
     equal(#Mock.guildInvites, 0, "your own line")
     guild("can you invite New Friend", "Guild-Mate")
     guild("can you invite New Friend", "Other-Mate")
-    Mock.key("J"); Mock.advance(1); Mock.key("K")
-    equal(#Mock.guildInvites, 1, "asked twice: one invite")
+    sendInvite(ns)
+    equal(#Mock.guildInvites, 1)
+    check(not boxUp(ns), "asked twice: one invite, no second one in the box")
     state.canGuildInvite = false
-    guild("ginv Some Body", "Guild-Mate")
+    guild("ginv Odd Body", "Guild-Mate") -- (was "Some Body": "some" now reads as talk, not as a name)
     equal(#Mock.guildInvites, 1, "your rank may not invite")
     check(printed("your guild rank may not invite"))
     state.canGuildInvite = true
     Mock.slash("ginv say off")
     Mock.advance(3)
     guild("ginv Quiet Body", "Guild-Mate")
+    sendInvite(ns)
     Mock.advance(5); Mock.key("X")
     for _, line in ipairs(Mock.guildSaid) do
         check(not line:find("Quiet Body", 1, true), "said nothing with 'ginv say off': " .. line)
@@ -871,7 +1154,7 @@ scenario("a guild invite request is never a party request; the party keyword in 
     Mock.slash("ginv on")
     guild("can you invite Purr Gola", "Guild-Mate")
     equal(#Mock.invites, 0, "no party invite for the one who asked")
-    Mock.key("W")
+    sendInvite(ns)
     equal(Mock.guildInvites[1], "Purr Gola")
     guild("inv", "Party-Wanter")
     equal(Mock.invites[1], "Party-Wanter", "the keyword alone: a party invite as ever")
@@ -879,6 +1162,7 @@ scenario("a guild invite request is never a party request; the party keyword in 
     guild("auto invited: Purr Rogie", "Other-Officer")
     Mock.advance(1); Mock.key("E")
     equal(#Mock.guildInvites, 1, "no invite from another member's answers")
+    check(not boxUp(ns), "and no box for them")
 end)
 
 scenario("the window's Guild box switches guild invites on and off", function()

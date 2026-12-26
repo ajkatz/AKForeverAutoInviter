@@ -1,8 +1,10 @@
--- GuildInvites: someone in guild chat asks you to invite a person to the guild - the invite goes out, and
--- the guild chat hears how it went.
+-- GuildInvites: someone in guild chat asks you to invite a person to the guild - the line that invites them
+-- comes up ready to copy, and the guild chat hears how it went.
 --
 -- The user, 2026-11-07: "track guild chat for messages like: can you invite "first last" and send a guild
--- invite"; anyone in guild or officer chat may ask, and the invite goes out at once (the user's picks).
+-- invite"; anyone in guild or officer chat may ask (the user's pick). The invite was to go out at once, on
+-- its own; the client allows that to no addon and to no macro, so since 2026-12-26 the addon hands you the
+-- line and you send it (the user's pick of three, that day: "Copy box").
 --
 -- A request is a line in guild or officer chat with "invite" (or "ginv", "ginvite", "guild invite") and a
 -- name after it - in quotes ("First Last", 'First Last') or the one or two words that follow, past "my alt",
@@ -10,28 +12,44 @@
 -- a bare "invite" name nobody: they are no guild requests, and stay the party keyword's business. A line
 -- that is a guild request is never also a party request (Inviter.lua asks Claims first).
 --
--- Not sent - and said, with the reason: when the switch is off (`/autoinv ginv on`, its own, account-wide,
+-- Not offered - and said, with the reason: when the switch is off (`/autoinv ginv on`, its own, account-wide,
 -- starts off - independent of party inviting), when your rank may not invite (CanGuildInvite), for someone
 -- already on the guild roster, for yourself, for your own lines, and for a name asked for again within a
--- minute. Sent with C_GuildInfo.Invite; the name as "First Last", the way it was typed, capitalised.
+-- minute. The line is the client's /ginvite with the name as "First Last", the way it was typed, capitalised.
 --
--- THE INVITE WAITS FOR YOUR NEXT KEY PRESS. The first try in the game, 2026-11-13 (report 18:12): sent the
--- moment the guild chat line came, the client refused it - ADDON_ACTION_FORBIDDEN, the "blocked from an action
--- only available to the Blizzard UI" error - and, the server never answering, the addon took the silence for
--- an invite and said "auto invited" in the guild chat. C_GuildInfo.Invite needs a key press or a click, like
--- the chat line does. So the invite waits for your next key press (Who.lua's key rider), INVITE_WAIT_SECONDS
--- at most, then is let go and said so. And a refusal from the client while an invite is out (heard on
--- ADDON_ACTION_FORBIDDEN / _BLOCKED, for this addon) makes it a failed invite - never "auto invited".
+-- THE INVITE IS A LINE YOU SEND YOURSELF. The client lets a guild invite out for one thing only: a
+-- "/ginvite First Last" the player typed or pasted into the chat box. Everything else was tried, and refused:
+--   - the addon's own call, from the guild chat line (the game, 2026-11-13) and inside a key press
+--     (2026-12-11): ADDON_ACTION_FORBIDDEN, the "blocked from an action only available to the Blizzard UI"
+--     error - and, the server never answering, the addon took the silence for an invite and said "auto
+--     invited" in the guild chat;
+--   - a macro line on a secure button the player clicks (built 2026-12-19, clicked in the game 2026-12-23):
+--     "A macro script has been blocked from an action only available to the Blizzard UI". Only the client's
+--     SECURE slash commands run untainted from a macro, and /ginvite is not one (Blizzard_ChatFrameBase
+--     SlashCommands.lua, build 71619: GUILD_INVITE comes in through CheckAddSlashCommand; /gremove, /gpromote
+--     and the like through CheckAddSecureSlashCommand) - so its call to the invite is a macro script's, and
+--     refused like an addon's. That refusal is a MACRO_ACTION_FORBIDDEN, which names no addon - so the addon
+--     took the silence for an invite once more;
+--   - a line an addon wrote into the chat box for you is refused as well when you press Enter (three other
+--     addons' authors, November and December 2026) - so nothing here ever touches a chat box.
+-- So a request brings up a small window with the line in it. Click the line (it is picked whole), Ctrl+C -
+-- then Enter, Ctrl+V, Enter in the chat. Typing the line yourself does the same. The window never takes the
+-- keyboard before your click on the line and gives it back once you copied; the little x drops the request,
+-- and one left alone for INVITE_WAIT_SECONDS goes away, said so. One request in the window at a time, the
+-- others behind it. Nothing in it is a protected frame: a fight changes nothing.
+--
+-- WHAT COUNTS AS AN INVITE: the server's own answer, and nothing else. It answers a guild invite with a
+-- system line - "You have invited %s to join your guild." (ERR_GUILD_INVITE_S), "%s is already in a guild."
+-- (ERR_ALREADY_IN_GUILD_S) and the like, read through the client's own global strings. Silence is never an
+-- invite: twice it was taken for one, and twice the guild chat heard "auto invited" of somebody nobody had
+-- invited.
 --
 -- THE ANSWER IN THE GUILD CHAT (the user, 2026-11-07: "auto invited: first last" / "could not invite: first last
--- is in a guild"; option guildFeedback, on - `/autoinv ginv say on|off`). The server answers a guild invite
--- with a system line - "You have invited %s to join your guild." (ERR_GUILD_INVITE_S), "%s is already in a
--- guild." (ERR_ALREADY_IN_GUILD_S) and the like, read through the client's own global strings - and that
--- answer is what is said; with no answer within ANSWER_SECONDS the invite is taken as sent. An addon may not
--- chat on this realm on its own, only inside a key press (AKForeverNiceWarstomp's yell, proven 2026-10-01),
--- so the line waits for your next key press (Who.lua's key rider fires KEY_PRESS) - SAY_WAIT_SECONDS at most,
--- then it is let go. Lines in those two shapes are never read as requests, so two members running this addon
--- do not set each other off.
+-- is in a guild"; option guildFeedback, on - `/autoinv ginv say on|off`): the server's answer, in those
+-- words. An addon may not chat on this realm on its own, only inside a key press (AKForeverNiceWarstomp's
+-- yell, proven 2026-10-01), so the line waits for your next key press (Who.lua's key rider fires KEY_PRESS) -
+-- SAY_WAIT_SECONDS at most, then it is let go. Lines in those two shapes are never read as requests, so two
+-- members running this addon do not set each other off.
 --
 -- THE CLIENT'S CHAT LOCKDOWN. In a battleground match (and, by the client's documentation, a boss fight or a
 -- keystone run) the client takes no chat from an addon at all, key press or not: every try is refused with
@@ -45,22 +63,23 @@ local _, ns = ...
 local GuildInvites = {}
 ns.GuildInvites = GuildInvites
 
-local REPEAT_SECONDS = 60     -- the same name asked for again within this: one invite is out already
-local ANSWER_SECONDS = 4      -- the server's answer to an invite comes at once; none by then: taken as sent
+local REPEAT_SECONDS = 60     -- the same name asked for again within this: one request is in already
 local SAY_WAIT_SECONDS = 120  -- a line for the guild chat waits this long for a key press
 local SAY_GAP = 1.5           -- one line per key press, this far apart at the least
-local INVITE_WAIT_SECONDS = 120 -- an invite waits this long for a key press
+local INVITE_WAIT_SECONDS = 120 -- a request stays in the copy box this long, from when it came up or was copied
+local MAX_PENDING = 8         -- requests waiting to be sent; one more is turned away
 
-GuildInvites.stats = { heard = 0, requests = 0, invited = 0, skipped = 0, answers = 0, unanswered = 0, said = 0,
+-- invited: the server said so. answers: server lines read for a waiting request, good or bad.
+GuildInvites.stats = { heard = 0, requests = 0, invited = 0, skipped = 0, answers = 0, said = 0,
     sayExpired = 0, sayFailed = 0 }
-GuildInvites.waiting = {} -- invites sent, the server's answer not yet heard: { name, key, asker, at, entry }
 GuildInvites.outbox = {}  -- lines for the guild chat, waiting for a key press: { text, at }
-GuildInvites.pending = {} -- invites waiting for a key press: { name, key, asker, at }
-GuildInvites.stats.blocked, GuildInvites.stats.inviteExpired = 0, 0
+GuildInvites.pending = {} -- requests waiting for you to send their line, the first one in the copy box:
+                          -- { name, key, asker, at, shownAt, picked, copied, copiedAt }
+GuildInvites.stats.inviteExpired = 0
+GuildInvites.stats.dropped = 0 -- closed with the little x
 GuildInvites.stats.sayHeld = 0 -- lines kept in by the client's chat lockdown (each counted once)
 
-local blockedAt -- GetTime() of the client's last refusal of an action of this addon
-local refusals = 0 -- how many of them: two in one frame are two
+local refusals = 0 -- the client's refusals of an action of this addon: two in one frame are two
 
 local lastAsked = {} -- [name key] = GetTime()
 local lastSaid
@@ -89,6 +108,26 @@ local NOBODY = {
     ["someone"] = true, ["somebody"] = true, ["anyone"] = true, ["anybody"] = true, ["everyone"] = true,
     ["people"] = true, ["back"] = true, ["all"] = true, ["it"] = true, ["that"] = true, ["this"] = true,
     ["here"] = true, ["more"] = true, ["others"] = true, ["friends"] = true, ["alts"] = true,
+}
+
+-- talk ABOUT an invite, not a name: "raid invite is up" (the game, 2026-12-11: "Is Up" was taken for a player
+-- and an invite tried for it), "the invite was sent", "invite at 8", "discord invite link". Such a word in the
+-- name's first place makes the line no request; behind a name it ends the name ("invite Bob is he on"). Only
+-- words that are no first names: "will", "may", "mark" stay out of it. A name in quotes is never judged.
+local TALK = {
+    ["is"] = true, ["are"] = true, ["was"] = true, ["were"] = true, ["be"] = true, ["been"] = true,
+    ["isnt"] = true, ["isn't"] = true, ["wasnt"] = true, ["wasn't"] = true, ["has"] = true, ["have"] = true,
+    ["had"] = true, ["do"] = true, ["does"] = true, ["did"] = true, ["didnt"] = true, ["didn't"] = true,
+    ["would"] = true, ["should"] = true, ["could"] = true, ["not"] = true, ["no"] = true,
+    ["up"] = true, ["out"] = true, ["sent"] = true, ["go"] = true, ["goes"] = true, ["going"] = true,
+    ["went"] = true, ["coming"] = true, ["comes"] = true, ["starts"] = true, ["starting"] = true,
+    ["at"] = true, ["on"] = true, ["of"] = true, ["from"] = true, ["with"] = true, ["by"] = true,
+    ["then"] = true, ["so"] = true, ["but"] = true, ["a"] = true, ["an"] = true, ["any"] = true,
+    ["some"] = true, ["only"] = true, ["just"] = true, ["still"] = true, ["yet"] = true, ["soon"] = true,
+    ["later"] = true, ["tonight"] = true, ["today"] = true, ["tomorrow"] = true,
+    ["link"] = true, ["links"] = true, ["macro"] = true, ["code"] = true, ["list"] = true, ["timer"] = true,
+    ["window"] = true, ["request"] = true, ["requests"] = true, ["message"] = true, ["msg"] = true,
+    ["button"] = true, ["spam"] = true, ["works"] = true, ["working"] = true,
 }
 
 local function clean(text)
@@ -144,14 +183,17 @@ function GuildInvites.Parse(text)
         for word in string.gmatch(rest, "[%a\128-\255][%a\128-\255']*") do
             local low = string.lower(word)
             if not started then
-                if NOBODY[low] then
+                if NOBODY[low] or TALK[low] then
                     return nil
                 end
                 if not LEADING[low] then
+                    if STOP[low] then
+                        return nil -- "invite for the raid", "invite when you can": what ends a name starts none
+                    end
                     started = true
                     words[1] = word
                 end
-            elseif STOP[low] or NOBODY[low] then
+            elseif STOP[low] or NOBODY[low] or TALK[low] then
                 break
             else
                 words[#words + 1] = word
@@ -273,49 +315,295 @@ local function canInvite()
     return answer ~= nil and answer[1] == true
 end
 
-local function send(name)
-    local api = (C_GuildInfo and type(C_GuildInfo.Invite) == "function" and C_GuildInfo.Invite)
-        or (type(GuildInvite) == "function" and GuildInvite) or nil
-    if not api then
-        return false, "this client has no C_GuildInfo.Invite"
-    end
-    local before = GetTime()
-    local ok, err = pcall(api, name)
-    if not ok then
-        return false, "the invite failed (" .. tostring(err) .. ")"
-    end
-    if blockedAt and blockedAt >= before then
-        GuildInvites.stats.blocked = GuildInvites.stats.blocked + 1
-        return false, "the game blocked the invite"
-    end
-    return true
-end
+------------------------------------------------------------------------
+-- The copy box: the line you send yourself (see the top of the file)
+------------------------------------------------------------------------
+local holder, box, close -- the window, the line in it, the little x
+local shown              -- the waiting invite the window is set up for
+local moving = false     -- a Shift-drag of yours is under way
 
--- the invite itself, inside a key press
-local function invite(item)
-    local ok, why = send(item.name)
-    if not ok then
-        skip(item.name, item.asker, why, why == "the game blocked the invite" and "- the game blocked it" or nil)
+-- What became of each request, kept in the saved file as it happens (db.guildButton.events, the last 40 -
+-- the key is the old button's, so the place you dragged it to carries over). The report of '/autoinv diag'
+-- is only written on that command.
+local function note(what, name, text)
+    ns:Log("guild_box", { what = what, name = name, text = text })
+    local db = ns.db
+    if type(db) ~= "table" then
         return
     end
-    GuildInvites.stats.invited = GuildInvites.stats.invited + 1
-    local entry = record(item.name, item.asker, "invited", "guild invite, asked by " .. ns.DisplayName(item.asker))
-    GuildInvites.waiting[#GuildInvites.waiting + 1] = { name = item.name, key = item.key, asker = item.asker, at = GetTime(), entry = entry }
-    ns:Print("guild-invited " .. item.name .. " - asked by " .. ns.DisplayName(item.asker) .. ".")
+    db.guildButton = type(db.guildButton) == "table" and db.guildButton or {}
+    local events = type(db.guildButton.events) == "table" and db.guildButton.events or {}
+    db.guildButton.events = events
+    events[#events + 1] = { at = time(), what = what, name = name, text = text }
+    while #events > 40 do
+        table.remove(events, 1)
+    end
 end
 
--- one waiting invite per key press; one nobody pressed a key for is let go
-local function sendPending()
-    local pending = GuildInvites.pending
-    local now = GetTime()
-    while pending[1] and now - pending[1].at > INVITE_WAIT_SECONDS do
-        local item = table.remove(pending, 1)
+-- the client's own word for its guild invite command ("/ginvite")
+local function slashWord()
+    local word = SLASH_GUILD_INVITE1
+    if not ns.IsSecret(word) and type(word) == "string" and string.find(word, "^/%S+$") then
+        return word
+    end
+    return "/ginvite"
+end
+
+-- "/ginvite First Last": the line that invites them, for you to send
+local function lineFor(item)
+    return slashWord() .. " " .. item.name
+end
+
+local function removePending(item)
+    for index, other in ipairs(GuildInvites.pending) do
+        if other == item then
+            table.remove(GuildInvites.pending, index)
+            return
+        end
+    end
+end
+
+-- the words around the line
+local function texts()
+    local item = shown
+    if not holder or not item then
+        return
+    end
+    local behind = #GuildInvites.pending - 1
+    holder.top:SetText("Guild invite - asked by " .. ns.DisplayName(item.asker) .. (behind > 0 and ("  (+" .. behind .. " waiting)") or ""))
+    if item.copied then
+        holder.bottom:SetText("copied - now Enter, Ctrl+V, Enter")
+    elseif item.picked then
+        holder.bottom:SetText("Ctrl+C - then Enter, Ctrl+V, Enter")
+    else
+        holder.bottom:SetText("click the line, Ctrl+C - then Enter, Ctrl+V, Enter")
+    end
+end
+
+-- the line as it should read, picked whole when asked: it cannot be typed over or half picked
+local function restore(pick)
+    if not box or not shown then
+        return
+    end
+    local line = lineFor(shown)
+    if box:GetText() ~= line then
+        box:SetText(line)
+    end
+    if pick then
+        box:HighlightText()
+    end
+end
+
+local function place()
+    holder:ClearAllPoints()
+    local at = ns.db and type(ns.db.guildButton) == "table" and ns.db.guildButton.at
+    if type(at) == "table" and type(at[1]) == "string" and tonumber(at[3]) and tonumber(at[4]) then
+        holder:SetPoint(at[1], UIParent, type(at[2]) == "string" and at[2] or at[1], tonumber(at[3]), tonumber(at[4]))
+    else
+        holder:SetPoint("TOP", UIParent, "TOP", 0, -170)
+    end
+end
+
+local function savePlace()
+    local point, _, relativePoint, x, y = holder:GetPoint(1)
+    if type(point) == "string" and ns.db then
+        ns.db.guildButton = type(ns.db.guildButton) == "table" and ns.db.guildButton or {}
+        ns.db.guildButton.at = { point, relativePoint or point, x or 0, y or 0 }
+    end
+end
+
+local refresh -- below
+
+local function unfocus()
+    if box and box:HasFocus() then
+        box:ClearFocus()
+    end
+end
+
+-- Ctrl+C (or Ctrl+X; Cmd on a Mac) with the line picked: the client has it on the clipboard. The keyboard
+-- goes back to the game a moment later - the client copies on this same key press - so that your next Enter
+-- opens the chat box. The two minutes begin again: you are at it.
+local function copied()
+    local item = shown
+    if not item then
+        return
+    end
+    if not item.copied then
+        item.copied = true
+        note("copied", item.name)
+    end
+    item.copiedAt = GetTime()
+    texts()
+    C_Timer.After(0.05, function()
+        ns.SafeCall(unfocus)
+    end)
+end
+
+local function copyKeyHeld()
+    if IsControlKeyDown() then
+        return true
+    end
+    return type(IsMetaKeyDown) == "function" and IsMetaKeyDown() and true or false
+end
+
+local function onBoxKey(_, key)
+    if (key == "C" or key == "X") and copyKeyHeld() then
+        ns.SafeCall(copied)
+    end
+end
+
+-- the little x: not this one
+local function dropShown()
+    local item = shown
+    if not item or item ~= GuildInvites.pending[1] then
+        return
+    end
+    removePending(item)
+    GuildInvites.stats.dropped = GuildInvites.stats.dropped + 1
+    skip(item.name, item.asker, "you passed on it")
+    note("dropped", item.name)
+    refresh()
+end
+
+-- A plain window: no secure button, no chat frame's edit box - nothing the client guards.
+local function build()
+    if holder then
+        return
+    end
+    holder = CreateFrame("Frame", "AKForeverAutoInviterGuildInvite", UIParent)
+    holder:Hide() -- before the line exists: an edit box takes the keyboard when it is first shown
+    holder:SetSize(320, 64)
+    holder:SetFrameStrata("HIGH")
+    holder:SetClampedToScreen(true)
+    holder:SetMovable(true)
+    holder:EnableMouse(true)
+    holder:RegisterForDrag("LeftButton")
+    holder:SetScript("OnDragStart", function(self) -- Shift-drag by the words above or below the line
+        if IsShiftKeyDown() then
+            moving = true
+            self:StartMoving()
+        end
+    end)
+    holder:SetScript("OnDragStop", function(self)
+        if moving then
+            moving = false
+            self:StopMovingOrSizing()
+            ns.SafeCall(savePlace)
+        end
+    end)
+    local back = holder:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints(holder)
+    back:SetColorTexture(0.05, 0.05, 0.12, 0.92)
+    holder.top = holder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    holder.top:SetPoint("TOP", holder, "TOP", 0, -6)
+    holder.bottom = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    holder.bottom:SetPoint("BOTTOM", holder, "BOTTOM", 0, 6)
+
+    box = CreateFrame("EditBox", "AKForeverAutoInviterGuildInviteLine", holder)
+    box:SetAutoFocus(false) -- never the keyboard before your click on the line
+    box:SetSize(300, 22)
+    box:SetPoint("TOP", holder, "TOP", 0, -20)
+    box:SetFontObject("GameFontHighlight")
+    box:SetJustifyH("CENTER")
+    local face = box:CreateTexture(nil, "BACKGROUND")
+    face:SetAllPoints(box)
+    face:SetColorTexture(0.10, 0.34, 0.14, 0.95)
+    -- the key script is on the line only while the keyboard is: no key of yours passes through here otherwise
+    box:SetScript("OnEditFocusGained", function(self)
+        self:SetScript("OnKeyDown", onBoxKey)
+        ns.SafeCall(function()
+            local item = shown
+            if item and not item.picked then
+                item.picked = true
+                note("picked", item.name)
+            end
+            restore(true)
+            texts()
+        end)
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+        self:SetScript("OnKeyDown", nil)
+        self:HighlightText(0, 0)
+    end)
+    box:SetScript("OnMouseUp", function() -- the click itself puts the cursor somewhere: pick the whole line again
+        if box:HasFocus() then
+            ns.SafeCall(restore, true)
+        end
+    end)
+    box:SetScript("OnTextChanged", function(_, userInput)
+        if userInput then
+            ns.SafeCall(restore, true)
+        end
+    end)
+    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+    close = CreateFrame("Button", "AKForeverAutoInviterGuildInviteClose", holder)
+    close:SetSize(16, 16)
+    close:SetPoint("TOPRIGHT", holder, "TOPRIGHT", -2, -2)
+    close.label = close:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    close.label:SetPoint("CENTER", close, "CENTER", 0, 0)
+    close.label:SetText("x")
+    close:SetScript("OnClick", function()
+        ns.SafeCall(dropShown)
+    end)
+    place()
+    GuildInvites.holder, GuildInvites.box, GuildInvites.close = holder, box, close
+end
+
+-- The window shows the first waiting invite, or is away.
+refresh = function()
+    local item = GuildInvites.pending[1]
+    if not item then
+        shown = nil
+        if holder then
+            unfocus()
+            holder:Hide()
+        end
+        return
+    end
+    build()
+    if shown ~= item then
+        unfocus() -- the next line is not picked for you: no key is taken unasked
+        shown = item
+        item.shownAt = GetTime()
+        box:SetText(lineFor(item))
+        box:SetCursorPosition(0)
+        note("shown", item.name)
+    end
+    texts()
+    holder:Show()
+end
+
+-- the one in the window, left alone too long, goes away - said so; the ones behind it have not begun to wait
+local function expireBox()
+    local item = GuildInvites.pending[1]
+    if not item or item ~= shown or not item.shownAt then
+        return
+    end
+    if GetTime() - (item.copiedAt or item.shownAt) > INVITE_WAIT_SECONDS then
+        local minutes = math.floor(INVITE_WAIT_SECONDS / 60)
+        removePending(item)
         GuildInvites.stats.inviteExpired = GuildInvites.stats.inviteExpired + 1
-        skip(item.name, item.asker, "no key press within " .. math.floor(INVITE_WAIT_SECONDS / 60) .. " minutes")
+        if item.copied then
+            skip(item.name, item.asker, "the line was copied, but the game gave no answer within " .. minutes .. " minutes")
+        else
+            skip(item.name, item.asker, "not sent within " .. minutes .. " minutes")
+        end
+        note("expired", item.name)
+        refresh()
     end
-    if pending[1] then
-        invite(table.remove(pending, 1))
+end
+
+-- switched off: what was waiting is gone, and the window with it
+local function clearPending()
+    if #GuildInvites.pending == 0 then
+        return
     end
+    for index = #GuildInvites.pending, 1, -1 do
+        GuildInvites.pending[index] = nil
+    end
+    refresh()
 end
 
 function GuildInvites:Consider(text, sender)
@@ -346,13 +634,23 @@ function GuildInvites:Consider(text, sender)
     if ns.Roster.guild[key] then
         return skip(name, sender, "already in the guild", "is already in the guild")
     end
-    -- the client lets the invite out only inside a key press: it waits for your next one
-    self.pending[#self.pending + 1] = { name = name, key = key, asker = sender, at = now }
-    ns:Print("guild invite for " .. name .. " (asked by " .. ns.DisplayName(sender) .. ") goes out on your next key press.")
+    if #self.pending >= MAX_PENDING then
+        return skip(name, sender, "too many guild invites are waiting to be sent")
+    end
+    -- the client lets the invite out only as a line you send yourself: it waits in the copy box
+    local item = { name = name, key = key, asker = sender, at = now }
+    self.pending[#self.pending + 1] = item
+    refresh()
+    local how = "it waits its turn in the box."
+    if shown == item then
+        how = "click the line in the box, Ctrl+C - then Enter, Ctrl+V, Enter."
+    end
+    ns:Print("guild invite for " .. name .. " (asked by " .. ns.DisplayName(sender) .. "): " .. how .. " Or type " .. lineFor(item))
 end
 
 ------------------------------------------------------------------------
--- The server's answer: a system line, read through the client's own words for it
+-- The server's answer: a system line, read through the client's own words for it. It alone says whether an
+-- invite went out - for a line you pasted from the box, and for one you typed yourself.
 ------------------------------------------------------------------------
 -- { global string, outcome, what is said after the name } - "ok" = invited
 local ANSWERS = {
@@ -375,28 +673,51 @@ local function patternOf(format)
     return "^" .. escaped .. "$"
 end
 
-local function waitingFor(key)
-    for index, item in ipairs(GuildInvites.waiting) do
+-- The waiting invite the server's line is about. Asked for by one name only ("invite Tauri") and sent by you
+-- with both ("/ginvite Tauri Hoof"): the one waiting under that first name, when it is the only one.
+local function pendingFor(key)
+    if not key then
+        return nil
+    end
+    for _, item in ipairs(GuildInvites.pending) do
         if item.key == key then
-            return index, item
+            return item
         end
     end
+    local first = string.match(key, "^%S+")
+    local found
+    for _, item in ipairs(GuildInvites.pending) do
+        if item.key == first then
+            if found then
+                return nil
+            end
+            found = item
+        end
+    end
+    return found
 end
 
-local function answered(index, item, outcome, said)
-    table.remove(GuildInvites.waiting, index)
+local function answered(item, outcome, said)
+    removePending(item)
     GuildInvites.stats.answers = GuildInvites.stats.answers + 1
     if outcome == "ok" then
+        GuildInvites.stats.invited = GuildInvites.stats.invited + 1
+        record(item.name, item.asker, "invited", "guild invite, asked by " .. ns.DisplayName(item.asker))
+        ns:Print("guild-invited " .. item.name .. " - asked by " .. ns.DisplayName(item.asker) .. ".")
+        note("invited", item.name)
         GuildInvites:Say("auto invited: " .. item.name)
-        return
+    else
+        GuildInvites.stats.skipped = GuildInvites.stats.skipped + 1
+        record(item.name, item.asker, "skipped", "the server: " .. outcome)
+        ns:Print("the guild invite for " .. item.name .. " did not go through: " .. outcome .. ".")
+        note("failed", item.name, outcome)
+        couldNot(item.name, said)
     end
-    ns.Inviter:Record(item.entry, "skipped", "the server: " .. outcome)
-    ns:Print("the guild invite for " .. item.name .. " did not go through: " .. outcome .. ".")
-    couldNot(item.name, said)
+    refresh()
 end
 
 local function onSystem(_, text)
-    if #GuildInvites.waiting == 0 or type(text) ~= "string" or ns.IsSecret(text) then
+    if #GuildInvites.pending == 0 or type(text) ~= "string" or ns.IsSecret(text) then
         return
     end
     for _, answer in ipairs(ANSWERS) do
@@ -404,26 +725,22 @@ local function onSystem(_, text)
         local who = pattern and string.match(text, pattern)
         if who then
             who = string.gsub(string.gsub(who, "^[\"']", ""), "[\"']$", "")
-            local index, item = waitingFor(ns.NameKey(who))
-            if index then
-                answered(index, item, answer[2], answer[3])
+            local item = pendingFor(ns.NameKey(who))
+            if item then
+                answered(item, answer[2], answer[3])
                 return
             end
         end
     end
-end
-
--- no answer in time: the invite went
-local function expire()
-    local now = GetTime()
-    for index = #GuildInvites.waiting, 1, -1 do
-        local item = GuildInvites.waiting[index]
-        if blockedAt and blockedAt >= item.at and blockedAt - item.at <= ANSWER_SECONDS then
-            GuildInvites.stats.blocked = GuildInvites.stats.blocked + 1
-            answered(index, item, "blocked by the game", "- the game blocked it")
-        elseif now - item.at > ANSWER_SECONDS then
-            GuildInvites.stats.unanswered = GuildInvites.stats.unanswered + 1
-            answered(index, item, "ok")
+    -- a line of the game that names someone waiting here, in words this addon does not know: kept in the
+    -- saved file (three a request at most), to learn the server's wording from
+    local lower = string.lower(text)
+    for _, item in ipairs(GuildInvites.pending) do
+        local first = string.match(item.key, "^%S+")
+        if first and (item.unmatched or 0) < 3 and string.find(lower, first, 1, true) then
+            item.unmatched = (item.unmatched or 0) + 1
+            note("unmatched", item.name, string.sub(text, 1, 120))
+            return
         end
     end
 end
@@ -448,30 +765,34 @@ ns:On("CHAT_MSG_SYSTEM", function(...)
     ns.SafeCall(onSystem, ...)
 end)
 ns:Listen("KEY_PRESS", function()
-    sendPending()
-    expire()
     sayNext()
+end)
+ns:Listen("OPTION_CHANGED", function()
+    if not ns:GetOption("guildInvites") then
+        ns.SafeCall(clearPending)
+    end
 end)
 for _, event in ipairs({ "ADDON_ACTION_FORBIDDEN", "ADDON_ACTION_BLOCKED" }) do
     ns:On(event, function(_, addon)
         if not ns.IsSecret(addon) and addon == ns.name then
-            blockedAt = GetTime()
-            refusals = refusals + 1
+            refusals = refusals + 1 -- the guild chat line, refused: sayNext reads this
         end
     end)
 end
 ns:Listen("LOGIN", function()
     C_Timer.NewTicker(1, function()
-        ns.SafeCall(expire)
+        ns.SafeCall(expireBox)
     end)
 end)
 
 function GuildInvites:Describe()
     return { on = ns:GetOption("guildInvites"), say = ns:GetOption("guildFeedback"), stats = self.stats,
-        waiting = #self.waiting, outbox = #self.outbox, pending = #self.pending, chatLocked = chatLocked() }
+        outbox = #self.outbox, pending = #self.pending, chatLocked = chatLocked(),
+        box = { built = holder ~= nil, name = shown and shown.name or nil, line = shown and lineFor(shown) or nil,
+            picked = shown and shown.picked or nil, copied = shown and shown.copied or nil, slash = slashWord() } }
 end
 
-ns:RegisterCommand("ginv", "on|off - when someone in guild chat asks 'can you invite First Last', guild-invite them; 'ginv say on|off' - the answer in the guild chat", function(rest)
+ns:RegisterCommand("ginv", "on|off - when someone in guild chat asks 'can you invite First Last', the line '/ginvite First Last' comes up to copy: you paste it into the chat and send it; 'ginv say on|off' - the answer in the guild chat", function(rest)
     local word, more = string.match(string.lower(rest or ""), "^%s*(%S*)%s*(%S*)")
     if word == "say" then
         if more == "on" or more == "off" then
@@ -486,5 +807,5 @@ ns:RegisterCommand("ginv", "on|off - when someone in guild chat asks 'can you in
         ns:Print("'/autoinv ginv on', '/autoinv ginv off', '/autoinv ginv say on|off'.")
         return
     end
-    ns:Print("guild invites from guild chat: " .. (ns:GetOption("guildInvites") and "|cff40ff40on|r - 'can you invite First Last' in guild chat sends the invite." or "|cffff4040off|r ('/autoinv ginv on')."))
+    ns:Print("guild invites from guild chat: " .. (ns:GetOption("guildInvites") and "|cff40ff40on|r - 'can you invite First Last' in guild chat brings up the line '/ginvite First Last': copy it, paste it into the chat, send it." or "|cffff4040off|r ('/autoinv ginv on')."))
 end)

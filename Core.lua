@@ -184,6 +184,78 @@ for _, event in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
 end
 
 ------------------------------------------------------------------------
+-- Text in any alphabet. Lua's character classes (%w %a %s %p) and string.lower go by the C character table
+-- the client runs with - not by the text. Chat is UTF-8: a Cyrillic letter is two bytes of 128 and up. Under
+-- a Windows table (1251, 1252) byte 130 - the second byte of "т" - is punctuation, byte 160 - of "Р" - a
+-- space, and string.lower rewrites the first byte of both; under the plain C table no such byte is a letter,
+-- so a Cyrillic word has no word boundary and is never lowered. Field report 2026-12-26: the keyword "порт"
+-- did not invite - under a Windows table, trimming punctuation off the whispered line takes the word's last
+-- byte (reproduced with Lua's os.setlocale); under the C table "Порт" and the word in a longer line fail
+-- instead. So whatever reads keywords spells its classes out in bytes and uses the lowering below: the same
+-- answer under every table. Which table the client has is in the saved file (db.text, written at login).
+------------------------------------------------------------------------
+ns.WORD = "0-9A-Za-z\128-\255" -- for inside [ ]: a letter or a digit - every byte of a non-English letter counts
+
+local ASCII_SMALL = {}
+for byte = 65, 90 do
+    ASCII_SMALL[string.char(byte)] = string.char(byte + 32)
+end
+
+-- a two-byte letter's small form, or nil to keep it: accented Latin, Cyrillic, Greek
+local function smallPair(pair)
+    local lead, tail = string.byte(pair, 1, 2)
+    if lead == 195 then -- U+00C0..U+00DE (not U+00D7, the times sign)
+        if tail <= 158 and tail ~= 151 then
+            return string.char(195, tail + 32)
+        end
+    elseif lead == 208 then
+        if tail >= 144 and tail <= 159 then -- U+0410..U+041F
+            return string.char(208, tail + 32)
+        elseif tail >= 160 and tail <= 175 then -- U+0420..U+042F
+            return string.char(209, tail - 32)
+        elseif tail <= 143 then -- U+0400..U+040F
+            return string.char(209, tail + 16)
+        end
+    elseif lead == 210 then
+        if tail == 144 then -- U+0490
+            return string.char(210, 145)
+        end
+    elseif lead == 206 then
+        if tail >= 145 and tail <= 159 then -- U+0391..U+039F
+            return string.char(206, tail + 32)
+        elseif tail >= 160 and tail <= 169 and tail ~= 162 then -- U+03A0..U+03A9
+            return string.char(207, tail - 32)
+        end
+    end
+    return nil
+end
+
+-- capitals to small letters, whatever the client's character table
+function ns.Lower(text)
+    if type(text) ~= "string" then
+        return text
+    end
+    text = string.gsub(text, "[A-Z]", ASCII_SMALL)
+    return (string.gsub(text, "[\195\206\208\210][\128-\191]", smallPair))
+end
+
+-- spaces off both ends: the ASCII ones only (%s would take a letter's byte under a Windows table)
+function ns.Trim(text)
+    return (string.match(text, "^[ \t\r\n]*(.-)[ \t\r\n]*$"))
+end
+
+-- What the client's character table does to three bytes of Cyrillic - for the saved file, never for a
+-- decision: nothing here depends on the answer.
+function ns.TextTable()
+    return {
+        punct130 = string.find("\130", "%p") ~= nil, -- the second byte of "т" taken for punctuation
+        space160 = string.find("\160", "%s") ~= nil, -- the second byte of "Р" taken for a space
+        lower208 = string.lower("\208") ~= "\208",   -- string.lower rewrites a Cyrillic lead byte
+        word208 = string.find("\208", "%w") ~= nil,  -- a Cyrillic lead byte counts as a letter
+    }
+end
+
+------------------------------------------------------------------------
 -- Names. On Forever a character has a first and a last name, and the client spells it "First Last" or
 -- "First-Last" depending on the path (GetUnitName(unit, true) and addon messages: a space; the hyphen form
 -- is taken by the server as the same name, measured 2026-10-01), possibly with a realm after another
@@ -511,7 +583,8 @@ end
 SLASH_AKFOREVERAUTOINVITER1 = "/akforeverautoinviter"
 SLASH_AKFOREVERAUTOINVITER2 = "/autoinv"
 SlashCmdList["AKFOREVERAUTOINVITER"] = function(message)
-    local name, rest = string.match(message or "", "^%s*(%S*)%s*(.-)%s*$")
+    -- (ASCII spaces spelled out: %s would take a Cyrillic letter's byte off the end under a Windows table)
+    local name, rest = string.match(message or "", "^[ \t\r\n]*([^ \t\r\n]*)[ \t\r\n]*(.-)[ \t\r\n]*$")
     name = string.lower(name or "")
     local command = commands[name]
     if command then
@@ -541,5 +614,6 @@ ns:On("PLAYER_LOGIN", function()
     end
     bindProfile()
     ns:Log("login", { version = ns.version, loads = ns.db.loads, savedState = ns.savedStateSource, character = ns.characterKey })
+    ns.db.text = ns.TextTable()
     ns:Fire("LOGIN")
 end)
