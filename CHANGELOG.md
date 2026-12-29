@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.3 (2026-12-29)
+
+*Not yet checked in the game.*
+
+- Someone who asks while still in another group is no longer lost. The game answers such an invite with
+  "... is already in a group", and the addon used to log "invited" and leave it there. Now it tries again
+  every 15 seconds for two minutes, so the invite goes out once they have left their group, and your chat
+  says so. The game's line shows once; the retries' lines are kept out of your chat. If they ask again
+  meanwhile, they are tried at once. After two minutes the addon gives up and says so.
+  `/autoinv retry off` (or the box "retry if in a group") switches the retries off.
+- An invite the game refused no longer counts as an invite: not for "each person once", not under a class
+  cap, and the person may ask again at once.
+- Recent now says when someone declined, and when the game found nobody by that name.
+- Join requests: `/autoinv requests on` (or the box "accept join requests") accepts someone who picks
+  Request Invite on your group, if your rules let them in - classes, class caps, levels, only guild or
+  friends, the same as for a keyword. Anyone else keeps the game's Accept / Decline popup for you to answer;
+  the addon never declines. Off unless you switch it on. Whether the game lets an addon answer that popup is
+  not known yet: if it refuses, the addon says so once and leaves requests to you.
+
 ## 0.4.2 (2026-12-28)
 
 *Not yet checked in the game.*

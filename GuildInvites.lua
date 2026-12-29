@@ -663,15 +663,7 @@ local ANSWERS = {
 }
 
 -- "%s is already in a guild." -> "^(.+) is already in a guild%.$"
-local function patternOf(format)
-    if type(format) ~= "string" or ns.IsSecret(format) or not string.find(format, "%s", 1, true) then
-        return nil
-    end
-    local escaped = string.gsub(format, "[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
-    escaped = string.gsub(escaped, "%%%%s", "(.+)", 1)
-    escaped = string.gsub(escaped, "%%%%d", "%%d+")
-    return "^" .. escaped .. "$"
-end
+local patternOf = ns.FormatPattern
 
 -- The waiting invite the server's line is about. Asked for by one name only ("invite Tauri") and sent by you
 -- with both ("/ginvite Tauri Hoof"): the one waiting under that first name, when it is the only one.

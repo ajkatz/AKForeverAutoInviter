@@ -204,6 +204,14 @@ local function build()
     controls.once = checkbox(panel, "each person once - a whisper always invites", PAD, y + 4, function(on)
         ns:SetOption("once", on)
     end)
+    y = y - ROW
+    -- a join request from someone the rules let in is accepted; someone still in another group is tried again
+    controls.acceptRequests = checkbox(panel, "accept join requests", PAD, y + 4, function(on)
+        ns:SetOption("acceptRequests", on)
+    end)
+    controls.retryGrouped = checkbox(panel, "retry if in a group", PAD + 172, y + 4, function(on)
+        ns:SetOption("retryGrouped", on)
+    end)
     y = y - ROW - 4
 
     -- each class: invited or not, and the most of it in the group (empty: the "max of each", or no cap)
@@ -382,6 +390,8 @@ function Panel:Refresh()
         controls.channels:SetText(table.concat(ns:GetOption("channels"), ", "))
     end
     controls.once:SetChecked(ns.Inviter:OnceOn())
+    controls.acceptRequests:SetChecked(ns:GetOption("acceptRequests") and true or false)
+    controls.retryGrouped:SetChecked(ns:GetOption("retryGrouped") and true or false)
     for token, box in pairs(controls.classes) do
         box:SetChecked(ns.Inviter:ClassAllowed(token))
     end

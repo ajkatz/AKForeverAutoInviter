@@ -26,6 +26,10 @@ says it is invited - no clicking, no typing names.
   then), keeps its answer out of your chat, and invites them if they fit. Away from the keyboard? Nobody is
   invited behind your back - a request waits two minutes, then is let go.
 - **Only your guild, your friends, or both.** Or anyone.
+- **Still in another group?** The invite is tried again for two minutes, so it goes out once they have left -
+  without them asking twice.
+- **Join requests.** Switch it on and someone who picks Request Invite on your group is accepted when your
+  rules let them in; anyone else keeps the game's popup for you.
 - **Each person once.** Switch it on and nobody is invited a second time in a play session - no more invites
   to the advertiser whose line holds your keyword. A whisper always invites, and someone who joined and
   dropped out can ask again.
@@ -50,6 +54,8 @@ starts switched off.
 - `/autoinv on`, `/autoinv off`, `/autoinv status`
 - `/autoinv keywords inv, 123`, `/autoinv anywhere on|off`
 - `/autoinv exclude ironforge, IF`, `/autoinv exclude off` - a keyword line holding one of these is turned away
+- `/autoinv retry on|off` - keep trying someone who is still in another group (on)
+- `/autoinv requests on|off` - accept join requests from whoever passes your rules (off)
 - `/autoinv once on|off`, `/autoinv once`, `/autoinv once clear`, `/autoinv once clear First Last` - invite
   the same person one time only
 - `/autoinv listen whisper|guild|say|channel on|off` - `channel` is every numbered channel at once

@@ -10,6 +10,8 @@
 --   3. class: from the guild roster or friends list, else from the whisper's GUID (GetPlayerInfoByGUID);
 --   4. level: from the guild roster or friends list, else by a /who on your next key press (Who.lua).
 -- Before any of it, with `once` on: someone already invited this play session is left alone, unless they whisper.
+-- After it: the server's answer is read - "already in a group" is tried again for two minutes - and a join
+-- request (the game's Accept / Decline popup) goes through the same rules when `acceptRequests` is on.
 -- What is not known and not asked for is not looked up: with every class allowed and no level range, a
 -- stranger is invited the moment the line arrives. Each decision is kept (the window's Recent list, and
 -- `/autoinv log`) with its reason; an invite is said in the chat, and so is a refusal to someone who whispered
@@ -30,9 +32,10 @@ local SOURCE_EVENTS = {
     channel = { "CHAT_MSG_CHANNEL" },
 }
 Inviter.SOURCES = { "whisper", "guild", "say", "channel" }
-Inviter.SOURCE_LABELS = { whisper = "Whispers", guild = "Guild", say = "Say / Yell", channel = "Channels", guildInvite = "Guild invite" }
+Inviter.SOURCE_LABELS = { whisper = "Whispers", guild = "Guild", say = "Say / Yell", channel = "Channels", guildInvite = "Guild invite", request = "Join request" }
 
-Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0, otherChannel = 0, excluded = 0, once = 0 }
+Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0, otherChannel = 0, excluded = 0, once = 0,
+    inGroup = 0, retries = 0, gaveUp = 0, declined = 0, notFound = 0, requests = 0, accepted = 0, requestsLeft = 0 }
 
 local lastHeard = {}    -- [name key] = GetTime()
 local lastExcluded = {} -- [name key] = GetTime(): a keyword line turned away for an exclusion word
@@ -490,10 +493,39 @@ local function describe(record)
     return who
 end
 
+-- What happened, written as it happens (the report is only written on '/autoinv diag'): the server's answers
+-- to invites, the retries, the join requests. Newest last.
+local EVENTS_MAX = 60
+
+local function note(kind, name, text)
+    local db = ns.db
+    if not db then
+        return
+    end
+    if type(db.invites) ~= "table" then
+        db.invites = {}
+    end
+    if type(db.invites.events) ~= "table" then
+        db.invites.events = {}
+    end
+    local events = db.invites.events
+    events[#events + 1] = { at = time(), kind = kind, name = name, text = text }
+    while #events > EVENTS_MAX do
+        table.remove(events, 1)
+    end
+    ns:Log("invite_" .. kind, { name = name, text = text })
+end
+
 local function skip(record, reason)
     Inviter.stats.skipped = Inviter.stats.skipped + 1
+    if record.request then
+        -- a join request the rules turn away is not declined: the game's popup stays, for you to answer
+        reason = reason .. " - their request is yours to answer"
+        Inviter.stats.requestsLeft = Inviter.stats.requestsLeft + 1
+        note("request_left", record.name, reason)
+    end
     Inviter:Record(record, "skipped", reason)
-    if record.source == "whisper" then
+    if record.source == "whisper" or record.request then
         ns:Print("not inviting " .. describe(record) .. ": " .. reason .. ".")
     end
 end
@@ -533,7 +565,7 @@ end
 
 -- Is this line from someone invited before, and so not to be weighed? Says so the first time.
 local function invitedAlready(record)
-    if record.source == "whisper" or not Inviter:OnceOn() then
+    if record.source == "whisper" or record.request or not Inviter:OnceOn() then
         return false
     end
     local entry = onceList()[record.key]
@@ -616,7 +648,16 @@ ns:On("PLAYER_ENTERING_WORLD", function(_, initialLogin, reloading)
     ns:Log("once_load", ns.db.onceLoad)
 end)
 
+local SENT_KEPT = 300 -- an invite is remembered this long for the server's word on it (a decline comes late)
+local sent = {}       -- [name key] = { record, at (GetTime()) }: invites that went out
+local retries = {}    -- [name key] = { record, since, tries, answered, hidden, turn }: in another group, tried again
+local acceptRequest   -- (with the join requests, below)
+
 local function invite(record)
+    if record.request then
+        acceptRequest(record)
+        return
+    end
     local api = C_PartyInfo and C_PartyInfo.InviteUnit
     if type(api) ~= "function" then
         skip(record, "this client has no C_PartyInfo.InviteUnit")
@@ -626,6 +667,16 @@ local function invite(record)
     if not ok then
         skip(record, "the invite failed (" .. tostring(err) .. ")")
         return
+    end
+    local now = GetTime()
+    for key, out in pairs(sent) do
+        if now - out.at > SENT_KEPT then
+            sent[key] = nil
+        end
+    end
+    sent[record.key] = { record = record, at = now }
+    if retries[record.key] then
+        return -- another try for someone in another group: what came of it is said when the server answers
     end
     Inviter.stats.invited = Inviter.stats.invited + 1
     Inviter.pending[record.key] = { class = record.class, at = GetTime() }
@@ -682,7 +733,367 @@ local function decide(record)
     invite(record)
 end
 
-function Inviter:Consider(name, guid, source)
+------------------------------------------------------------------------
+-- The server's answer to an invite (CurseForge report, 2026-12-15: someone who asks while still in another
+-- party is not invited - and not once they have left it either). An invite that goes out is answered with a
+-- system line, read through the client's own words for it:
+--   "%s is already in a group."   the invite did not reach them: it counts for nothing (class caps, the once
+--                                 rule, the repeat window), and with `retryGrouped` on (the user's pick,
+--                                 2026-12-29) it is sent again every RETRY_EVERY seconds for RETRY_FOR - the
+--                                 addon cannot see them leave their group, only try. The first such line
+--                                 shows in your chat as ever; the retries' lines are kept out of it.
+--   "You have invited %s ..."     it went out: said for someone tried again. A retry that draws no answer at
+--                                 all by the next look counts as gone out too.
+--   "%s declines ..."             noted on the decision; their place under a class cap is free again.
+--   "Cannot find player '%s'."    nobody by that name: no invite, said so.
+-- Whether Forever words these lines this way is unmeasured: the client's texts are written to the saved file
+-- at login (`invites.api`), and every answer read is an event there (`invites.events`).
+------------------------------------------------------------------------
+local ANSWER_SECONDS = 10 -- the server's word on an invite comes at once; a line later than this is about another
+local RETRY_EVERY, RETRY_FOR = 15, 120
+local ANSWERS = {
+    { "ERR_ALREADY_IN_GROUP_S", "in_group" },
+    { "ERR_INVITE_PLAYER_S", "invited" },
+    { "ERR_DECLINE_GROUP_S", "declined" },
+    { "ERR_BAD_PLAYER_NAME_S", "not_found" },
+    { "ERR_CHAT_PLAYER_NOT_FOUND_S", "not_found" },
+}
+local answerPatterns = {}
+
+-- a system line about an invite -> what it says, and whom it names (key, name)
+local function readAnswer(text)
+    if type(text) ~= "string" or ns.IsSecret(text) then
+        return nil
+    end
+    local line
+    for _, answer in ipairs(ANSWERS) do
+        local pattern = answerPatterns[answer[1]]
+        if pattern == nil then
+            pattern = ns.FormatPattern(_G[answer[1]]) or false
+            answerPatterns[answer[1]] = pattern
+        end
+        if pattern then
+            line = line or plain(text)
+            local name = string.match(line, pattern)
+            if name then
+                return answer[2], ns.NameKey(name), name
+            end
+        end
+    end
+    return nil
+end
+
+local function sourceLabel(record)
+    return Inviter.SOURCE_LABELS[record.source] or record.source
+end
+
+-- the invite did not reach them: it counts for nothing, and they may ask again at once
+local function undoInvited(record)
+    Inviter.stats.invited = math.max(0, Inviter.stats.invited - 1)
+    Inviter.pending[record.key] = nil
+    onceList()[record.key] = nil
+    lastHeard[record.key] = nil
+end
+
+-- a try reached them at last
+local function wentOut(key, retry)
+    retries[key] = nil
+    local record = retry.record
+    Inviter.stats.invited = Inviter.stats.invited + 1
+    Inviter.pending[key] = { class = record.class, at = GetTime() }
+    noteInvited(record)
+    note("invited_after", record.name, retry.tries .. " tries")
+    Inviter:Record(record, "invited", sourceLabel(record) .. ", once they left their group")
+    ns:Print("invited " .. describe(record) .. " - they have left their other group.")
+end
+
+local retryTick
+
+local function retryLater(key, retry)
+    retry.turn = (retry.turn or 0) + 1
+    local turn = retry.turn
+    C_Timer.After(RETRY_EVERY, function()
+        if retries[key] == retry and retry.turn == turn then
+            ns.SafeCall(retryTick, key, retry)
+        end
+    end)
+end
+
+retryTick = function(key, retry)
+    local record = retry.record
+    if not retry.answered then
+        wentOut(key, retry) -- the last try drew no "already in a group": it reached them
+        return
+    end
+    if not ns:IsEnabled() or not ns:GetOption("retryGrouped") then
+        retries[key] = nil
+        skip(record, "still in another group when you switched " .. (ns:IsEnabled() and "the retries" or "inviting") .. " off")
+        return
+    end
+    if GetTime() - retry.since >= RETRY_FOR - 1 then
+        retries[key] = nil
+        Inviter.stats.gaveUp = Inviter.stats.gaveUp + 1
+        Inviter.stats.skipped = Inviter.stats.skipped + 1
+        note("gave_up", record.name, retry.tries .. " tries")
+        Inviter:Record(record, "skipped", "still in another group after two minutes")
+        ns:Print("gave up on " .. describe(record) .. ": still in another group after two minutes.")
+        return
+    end
+    retry.answered, retry.hidden, retry.tries = false, true, retry.tries + 1
+    Inviter.stats.retries = Inviter.stats.retries + 1
+    note("retry", record.name, "try " .. retry.tries)
+    decide(record)
+    if record.outcome == "skipped" then
+        retries[key] = nil -- a rule turned them away meanwhile (a class cap reached, your group full): the rule said so
+        return
+    end
+    retryLater(key, retry)
+end
+
+-- they asked again while being tried: no need to wait out the quarter minute
+local function askedAgain(key)
+    local retry = retries[key]
+    if retry and retry.answered then
+        retryTick(key, retry)
+    end
+end
+
+ns:On("CHAT_MSG_SYSTEM", function(_, text)
+    local kind, key, name = readAnswer(text)
+    if not kind or not key then
+        return
+    end
+    local retry, out = retries[key], sent[key]
+    local fresh = out ~= nil and GetTime() - out.at <= ANSWER_SECONDS
+    if kind == "in_group" then
+        Inviter.stats.inGroup = Inviter.stats.inGroup + 1
+        if retry then
+            retry.answered = true
+            note("in_group", name, "try " .. retry.tries)
+        elseif not fresh then
+            note("unmatched", name, "in a group, and no invite of ours just sent")
+        else
+            local record = out.record
+            undoInvited(record)
+            if not ns:GetOption("retryGrouped") then
+                sent[key] = nil
+                note("in_group", name, "not tried again")
+                skip(record, "already in another group")
+                return
+            end
+            retry = { record = record, since = GetTime(), tries = 1, answered = true, hidden = false }
+            retries[key] = retry
+            note("in_group", name, "trying again")
+            Inviter:Record(record, "waiting", "in another group - trying again for two minutes")
+            ns:Print(describe(record) .. " is in another group - trying again every " .. RETRY_EVERY .. " seconds for two minutes.")
+            retryLater(key, retry)
+        end
+    elseif kind == "invited" then
+        if retry then
+            wentOut(key, retry)
+        elseif fresh then
+            note("invited", name)
+        end
+    elseif kind == "declined" then
+        if out and out.record.outcome == "invited" then
+            sent[key] = nil
+            Inviter.pending[key] = nil
+            Inviter.stats.declined = Inviter.stats.declined + 1
+            note("declined", name)
+            Inviter:Record(out.record, "invited", sourceLabel(out.record) .. " - declined")
+        end
+    elseif kind == "not_found" then
+        if retry or fresh then
+            local record = retry and retry.record or out.record
+            if retry then
+                retries[key] = nil
+            else
+                undoInvited(record)
+            end
+            sent[key] = nil
+            Inviter.stats.notFound = Inviter.stats.notFound + 1
+            note("not_found", name)
+            skip(record, "the game finds nobody by that name")
+        end
+    end
+end)
+
+-- The line the server answers a retry with is no news: kept out of the chat. (A chat filter runs once per chat
+-- window, before or after the handler above: it only reads.)
+local function hideAnswer(_, _, text)
+    local kind, key = readAnswer(text)
+    local retry = kind == "in_group" and key and retries[key]
+    return retry and retry.hidden or false
+end
+Inviter.HideAnswer = hideAnswer
+
+------------------------------------------------------------------------
+-- Join requests (CurseForge request, 2026-12-15: "auto accept whoever request to join party/raid"). Someone
+-- who picks Request Invite on you or your group reaches the leader as an Accept / Decline popup:
+-- GROUP_INVITE_CONFIRMATION, GetNextPendingInviteConfirmation, GetInviteConfirmationInfo and
+-- RespondToInviteConfirmation - the client's own popup code (Blizzard_LFGUtil, Blizzard_StaticPopup_Game,
+-- build 71619). With `acceptRequests` on (off by default) the requester goes through the SAME RULES as someone
+-- who said the keyword (the user's pick, 2026-12-29): class list, class caps, level range, only guild /
+-- friends. Who passes is accepted, and the client's popup for that request closed; who does not is LEFT TO YOU -
+-- the popup stays, the addon never declines. The once rule does not apply: a request is asked of you, like a
+-- whisper. A suggestion by a group member ("X suggests inviting Y") is not a request and is left alone.
+--
+-- UNMEASURED on Forever: that the event comes, what the info holds, and that the client lets an addon answer.
+-- A refusal (ADDON_ACTION_FORBIDDEN during the call) is tried once: the request stays yours, it is said, and
+-- nothing is tried again until the next /reload. Everything seen is an event in the saved file.
+------------------------------------------------------------------------
+local REQUEST_TYPE = 1 -- LE_INVITE_CONFIRMATION_REQUEST, where the client names it
+local POPUP = "GROUP_INVITE_CONFIRMATION"
+local handledRequests = {} -- [invite id] = true: looked at once
+local answering            -- the record whose request is being answered: a refusal during the call is about it
+local requestsBlocked = false
+
+for _, event in ipairs({ "ADDON_ACTION_FORBIDDEN", "ADDON_ACTION_BLOCKED" }) do
+    ns:On(event, function(_, addon)
+        if answering and not ns.IsSecret(addon) and addon == ns.name then
+            answering.blocked = true
+        end
+    end)
+end
+
+-- the client's own popup for a request we answered: closed (closing it answers nothing)
+local function closePopup(id)
+    if type(StaticPopup_FindVisible) ~= "function" or type(StaticPopup_Hide) ~= "function" then
+        return "no popup functions"
+    end
+    local ok, dialog = pcall(StaticPopup_FindVisible, POPUP, id)
+    if not ok then
+        return "popup look failed"
+    end
+    if type(dialog) ~= "table" or dialog.data ~= id then
+        return "no popup"
+    end
+    return pcall(StaticPopup_Hide, POPUP, id) and "popup closed" or "popup close failed"
+end
+
+acceptRequest = function(record)
+    local respond = RespondToInviteConfirmation
+    if type(respond) ~= "function" then
+        skip(record, "this client has no RespondToInviteConfirmation")
+        return
+    end
+    if requestsBlocked then
+        skip(record, "the game lets no addon answer a join request")
+        return
+    end
+    answering = record
+    local ok, err = pcall(respond, record.request, true)
+    answering = nil
+    if record.blocked then
+        requestsBlocked = true
+        if ns.db and type(ns.db.invites) == "table" then
+            ns.db.invites.requestsBlocked = { at = time(), version = ns.version }
+        end
+        note("request_blocked", record.name)
+        skip(record, "the game blocked the answer")
+        ns:Print("the game does not let an addon answer a join request - not tried again until your next /reload.")
+        return
+    end
+    if not ok then
+        skip(record, "the answer failed (" .. tostring(err) .. ")")
+        return
+    end
+    Inviter.stats.accepted = Inviter.stats.accepted + 1
+    Inviter.stats.invited = Inviter.stats.invited + 1
+    Inviter.pending[record.key] = { class = record.class, at = GetTime() }
+    noteInvited(record)
+    local id = record.request
+    note("request_accepted", record.name, closePopup(id))
+    Inviter:Record(record, "invited", sourceLabel(record))
+    ns:Print("accepted " .. describe(record) .. "'s request to join.")
+    C_Timer.After(0.2, function() -- the client's popup may come up after our answer
+        ns.SafeCall(function()
+            local late = closePopup(id)
+            if late ~= "no popup" then
+                note("request_popup", record.name, late .. ", late")
+            end
+        end)
+    end)
+end
+
+-- type, name, guid, makes-a-raid, level - or nothing when the client will not say
+local function requestInfo(id)
+    if type(GetInviteConfirmationInfo) ~= "function" then
+        return nil
+    end
+    local ok, kind, name, guid, _, convert, level = pcall(GetInviteConfirmationInfo, id)
+    if not ok or ns.AnySecret(kind, name, guid, convert, level) then
+        return nil
+    end
+    return kind, name, guid, convert, level
+end
+
+local function lookAtRequests()
+    if type(GetNextPendingInviteConfirmation) ~= "function" then
+        return
+    end
+    for _ = 1, 5 do
+        local ok, id = pcall(GetNextPendingInviteConfirmation)
+        if not ok or id == nil or ns.IsSecret(id) or handledRequests[id] then
+            return -- none, or the one at the head is waiting for you
+        end
+        handledRequests[id] = true
+        local kind, name, guid, convert, level = requestInfo(id)
+        Inviter.stats.requests = Inviter.stats.requests + 1
+        note("request_seen", type(name) == "string" and name or nil,
+            "type " .. tostring(kind) .. ", level " .. tostring(level) .. (convert and ", makes a raid" or ""))
+        local wanted = type(LE_INVITE_CONFIRMATION_REQUEST) == "number" and LE_INVITE_CONFIRMATION_REQUEST or REQUEST_TYPE
+        if kind ~= wanted or type(name) ~= "string" then
+            return
+        end
+        if not ns:IsEnabled() or not ns:GetOption("acceptRequests") then
+            return
+        end
+        Inviter:Consider(name, guid, "request", { id = id, level = type(level) == "number" and level > 0 and level or nil })
+    end
+end
+
+ns:On("GROUP_INVITE_CONFIRMATION", function()
+    lookAtRequests()
+end)
+
+ns:Listen("LOGIN", function()
+    -- what this client has for the two features, for the saved file
+    local function text(value)
+        return type(value) == "string" and not ns.IsSecret(value) and value or tostring(type(value))
+    end
+    ns.db.invites.api = {
+        version = ns.version,
+        nextRequest = type(GetNextPendingInviteConfirmation), requestInfo = type(GetInviteConfirmationInfo),
+        respond = type(RespondToInviteConfirmation), requestType = tostring(LE_INVITE_CONFIRMATION_REQUEST),
+        popupFind = type(StaticPopup_FindVisible), popupHide = type(StaticPopup_Hide),
+        inGroup = text(ERR_ALREADY_IN_GROUP_S), invited = text(ERR_INVITE_PLAYER_S),
+        declined = text(ERR_DECLINE_GROUP_S), notFound = text(ERR_BAD_PLAYER_NAME_S),
+    }
+    if type(ChatFrame_AddMessageEventFilter) == "function" then
+        pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", function(...)
+            local hide = false
+            ns.SafeCall(function(...)
+                hide = hideAnswer(...)
+            end, ...)
+            return hide
+        end)
+    end
+end)
+
+-- for the report: the two switches, who is being tried again, whether the game refused a request's answer
+function Inviter:DescribeInvites()
+    local trying = {}
+    for _, retry in pairs(retries) do
+        trying[#trying + 1] = ns.DisplayName(retry.record.name) .. " (" .. retry.tries .. ")"
+    end
+    table.sort(trying)
+    return { retry = ns:GetOption("retryGrouped") and true or false, requests = ns:GetOption("acceptRequests") and true or false,
+        trying = trying, requestsBlocked = requestsBlocked }
+end
+
+-- `request`: a join request's { id, level } - weighed like a keyword line, accepted instead of invited
+function Inviter:Consider(name, guid, source, request)
     if not ns:IsEnabled() then
         return
     end
@@ -697,7 +1108,11 @@ function Inviter:Consider(name, guid, source)
     lastHeard[key] = now
     self.stats.matched = self.stats.matched + 1
 
-    local record = { name = name, key = key, source = source, at = time() }
+    local record = { name = name, key = key, source = source, at = time(), request = request and request.id or nil }
+    if retries[key] and not record.request then
+        askedAgain(key) -- in another group and being tried again: tried now, no second round beside it
+        return
+    end
     if invitedAlready(record) then
         return
     end
@@ -719,6 +1134,9 @@ function Inviter:Consider(name, guid, source)
     end
 
     record.level, record.class = known.level, known.class
+    if request and not record.level then
+        record.level = request.level -- a join request names the level
+    end
     if not record.class and guid and not ns.IsSecret(guid) and type(GetPlayerInfoByGUID) == "function" then
         local info = ns.Readable(GetPlayerInfoByGUID, guid)
         record.class = info and type(info[2]) == "string" and info[2] or nil
@@ -829,6 +1247,12 @@ function Inviter:Summary()
     end
     if self:OnceOn() then
         parts[#parts + 1] = "each person once"
+    end
+    if ns:GetOption("acceptRequests") then
+        parts[#parts + 1] = "join requests accepted"
+    end
+    if not ns:GetOption("retryGrouped") then
+        parts[#parts + 1] = "no retry"
     end
     local heard = {}
     for _, source in ipairs(self.SOURCES) do
@@ -950,6 +1374,26 @@ ns:RegisterCommand("once", "on|off - invite the same person only once per play s
         or (#state.names .. " invited this session: " .. table.concat(shown, ", ") .. (#state.names > 8 and ", ..." or ""))
     ns:Print("once per person: " .. (state.on and "|cff40ff40on|r - a guild, say or channel line invites nobody a second time; a whisper always invites"
         or "|cffff4040off|r - '/autoinv once on' invites the same person one time only") .. " | " .. who)
+end)
+
+ns:RegisterCommand("retry", "on|off - someone who is still in another group is invited again every 15 seconds for two minutes (on)", function(rest)
+    local value = onOff(rest)
+    if value ~= nil then
+        ns:SetOption("retryGrouped", value)
+    end
+    local trying = Inviter:DescribeInvites().trying
+    ns:Print("someone in another group: " .. (ns:GetOption("retryGrouped") and "|cff40ff40tried again|r every 15 seconds for two minutes"
+        or "|cffff4040not tried again|r - they have to ask once more") .. (#trying > 0 and (" | trying now: " .. table.concat(trying, ", ")) or ""))
+end)
+
+ns:RegisterCommand("requests", "on|off - accept a join request (the game's Accept / Decline popup) from someone your rules let in; anyone else is left for you to answer (off)", function(rest)
+    local value = onOff(rest)
+    if value ~= nil then
+        ns:SetOption("acceptRequests", value)
+    end
+    ns:Print("join requests: " .. (ns:GetOption("acceptRequests") and "|cff40ff40accepted|r for whoever passes your rules - anyone else is yours to answer"
+        or "|cffff4040left to you|r - '/autoinv requests on' accepts whoever passes your rules")
+        .. (Inviter:DescribeInvites().requestsBlocked and " | the game refused the addon's answer this session" or ""))
 end)
 
 ns:RegisterCommand("anywhere", "on|off - the keyword as a word anywhere in the line, not only on its own", function(rest)
@@ -1172,7 +1616,7 @@ ns:RegisterCommand("diag", "write a report into the saved file (and say the shor
         version = ns.version, at = time(), character = ns.characterKey, savedState = ns.savedStateSource,
         summary = Inviter:Summary(), stats = Inviter.stats, who = ns.Who:Describe(), roster = ns.Roster.stats, promote = ns.Promote:Describe(),
         guildInvites = ns.GuildInvites and ns.GuildInvites:Describe() or nil, channels = Inviter:DescribeChannels(),
-        once = Inviter:DescribeOnce(),
+        once = Inviter:DescribeOnce(), invites = Inviter:DescribeInvites(),
         text = ns.TextTable(),
         unknownEvents = ns.unknownEvents, blocked = ns.blocked, errors = errors, log = ns.sessionLog,
     }

@@ -162,6 +162,13 @@ function Mock.install(options)
     Mock.chatFilters = {}
     Mock.chatLines = {} -- system lines that reached the chat (not swallowed)
     Mock.raidConversions = 0
+    -- the server's word on a party invite, when a test asks for it: "You have invited ...", or for a name in
+    -- Mock.elsewhere "... is already in a group.", in Mock.offline "Cannot find player ..."
+    Mock.serverAnswers, Mock.elsewhere, Mock.offline = false, {}, {}
+    -- join requests waiting for the leader's answer ({ id, name, guid, level, type, convert }), the answers
+    -- given, whether the client refuses an addon's answer, and the client's own popup for the request
+    Mock.requests, Mock.requestAnswers, Mock.requestsRefused = {}, {}, false
+    Mock.popup, Mock.popupsClosed = nil, 0
     state = {
         playerName = options.playerName or "Purrdee", surname = options.surname or "Bubson", realm = "TestRealm",
         group = { members = {}, leader = true, raid = false, assistant = false },
@@ -288,7 +295,18 @@ function Mock.install(options)
     state.group.ranks, state.group.everyone, state.group.classes = {}, false, {}
     Mock.promotions = {}
     G.C_PartyInfo = {
-        InviteUnit = function(name) Mock.invites[#Mock.invites + 1] = name end,
+        InviteUnit = function(name)
+            Mock.invites[#Mock.invites + 1] = name
+            if Mock.serverAnswers then -- the server answers a moment later, with a system line
+                local line = "You have invited " .. name .. " to join your group."
+                if Mock.elsewhere[name] then
+                    line = name .. " is already in a group."
+                elseif Mock.offline[name] then
+                    line = "Cannot find player '" .. name .. "'."
+                end
+                Mock.timers[#Mock.timers + 1] = { at = Mock.now + 0.1, fn = function() Mock.system(line) end }
+            end
+        end,
         ConvertToRaid = function() Mock.raidConversions = Mock.raidConversions + 1; state.group.raid = true end,
         PromoteToAssistant = function(name)
             Mock.promotions[#Mock.promotions + 1] = name
@@ -371,6 +389,48 @@ function Mock.install(options)
     G.ERR_ALREADY_IN_GUILD_S = "%s is already in a guild."
     G.ERR_ALREADY_INVITED_TO_GUILD_S = "%s has already been invited to a guild."
     G.ERR_GUILD_PLAYER_NOT_FOUND_S = "\"%s\" not found."
+    G.ERR_ALREADY_IN_GROUP_S = "%s is already in a group."
+    G.ERR_INVITE_PLAYER_S = "You have invited %s to join your group."
+    G.ERR_DECLINE_GROUP_S = "%s declines your group invitation."
+    G.ERR_BAD_PLAYER_NAME_S = "Cannot find player '%s'."
+    -- Join requests. That the real client lets an addon answer one is NOT measured: Mock.requestsRefused is the
+    -- client that does not (ADDON_ACTION_FORBIDDEN, as for a guild invite).
+    G.LE_INVITE_CONFIRMATION_REQUEST, G.LE_INVITE_CONFIRMATION_SUGGEST = 1, 2
+    G.GetNextPendingInviteConfirmation = function()
+        return Mock.requests[1] and Mock.requests[1].id or nil
+    end
+    G.GetInviteConfirmationInfo = function(id)
+        for _, request in ipairs(Mock.requests) do
+            if request.id == id then
+                return request.type or 1, request.name, request.guid, false, request.convert or false, request.level
+            end
+        end
+    end
+    G.RespondToInviteConfirmation = function(id, accept)
+        if Mock.requestsRefused then
+            Mock.forbidden = Mock.forbidden + 1
+            Mock.fire("ADDON_ACTION_FORBIDDEN", "AKForeverAutoInviter", "UNKNOWN()")
+            return
+        end
+        Mock.requestAnswers[#Mock.requestAnswers + 1] = { id = id, accept = accept }
+        for index, request in ipairs(Mock.requests) do
+            if request.id == id then
+                table.remove(Mock.requests, index)
+                break
+            end
+        end
+    end
+    G.StaticPopup_FindVisible = function(which)
+        if Mock.popup and Mock.popup.which == which then
+            return Mock.popup
+        end
+    end
+    G.StaticPopup_Hide = function(which, data)
+        if Mock.popup and Mock.popup.which == which and (data == nil or Mock.popup.data == data) then
+            Mock.popup = nil
+            Mock.popupsClosed = Mock.popupsClosed + 1
+        end
+    end
     G.ChatFrame_AddMessageEventFilter = function(event, fn)
         if event == "CHAT_MSG_SYSTEM" then Mock.chatFilters[#Mock.chatFilters + 1] = fn end
     end
@@ -617,6 +677,14 @@ function Mock.channel(text, sender, number, guid, zone, base)
 end
 
 -- a system line through the chat filters, as the client would send it to the chat window
+-- someone asks to join: the request waits for the leader, the client puts its popup up (for the first one
+-- waiting) and says so
+function Mock.request(request)
+    Mock.requests[#Mock.requests + 1] = request
+    Mock.popup = Mock.popup or { which = "GROUP_INVITE_CONFIRMATION", data = Mock.requests[1].id }
+    Mock.fire("GROUP_INVITE_CONFIRMATION")
+end
+
 function Mock.system(text)
     Mock.fire("CHAT_MSG_SYSTEM", text) -- every frame registered for the event hears it, filters or not
     for _, filter in ipairs(Mock.chatFilters) do

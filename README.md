@@ -12,6 +12,8 @@ Invites whoever says your keyword. For WoW: Forever.
 | ... anywhere in a line | off (`can you inv me` does not count) | `/autoinv anywhere on` |
 | ... but not with these words | none | `/autoinv exclude ironforge, IF`, `/autoinv exclude off` |
 | ... each person once | off (every keyword line invites) | `/autoinv once on\|off`, `/autoinv once` (who was invited), `/autoinv once clear`, `/autoinv once clear First Last` |
+| ... still in another group | tried again every 15 seconds for two minutes | `/autoinv retry on\|off` |
+| Join requests (the game's Accept / Decline popup) | left to you | `/autoinv requests on\|off` |
 | Heard in | whispers only | `/autoinv listen guild\|say\|channel\|whisper on\|off` |
 | ... only some channels | every channel, once `channel` is on | `/autoinv listen LookingForGroup`, `/autoinv listen 4`, `/autoinv listen world off`, `/autoinv listen channel all` |
 | Classes | every class | `/autoinv class rogue off`, `/autoinv class all` |
@@ -29,6 +31,15 @@ Once per person (`/autoinv once on`): someone the addon has invited is not invit
 say or channel line - made for a keyword that also stands in an advertisement repeated every few minutes. It
 lasts for the play session (a `/reload` keeps it, a login starts afresh). A whisper always invites, and whoever
 joined your group is forgotten, so a member who dropped out can ask again.
+
+Someone who asks while still in another group: the game refuses the invite ("... is already in a group"). The
+addon then tries again every 15 seconds for two minutes, keeps those repeated lines out of your chat, and tells
+you when the invite went out or when it gave up. A refused invite counts for nothing - not as "once", not
+under a class cap.
+
+Join requests (`/autoinv requests on`): someone who picks Request Invite on your group is accepted if your
+rules let them in - the same rules as for a keyword. Anyone else keeps the game's popup, for you to answer; the
+addon never declines.
 
 Exclusion words turn away a line that holds your keyword: with the keyword `lf enchanter` (and `anywhere` on)
 and `/autoinv exclude ironforge, IF`, "LF enchanter for +15 agility" is invited and "LF enchanter in Ironforge"

@@ -278,6 +278,18 @@ function ns.NameKey(name)
     return table.concat(words, " ")
 end
 
+-- A client message format as a pattern, the name captured: "%s is already in a group." ->
+-- "^(.+) is already in a group%.$". Nil when the client has no such text.
+function ns.FormatPattern(format)
+    if type(format) ~= "string" or ns.IsSecret(format) or not string.find(format, "%s", 1, true) then
+        return nil
+    end
+    local escaped = string.gsub(format, "[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+    escaped = string.gsub(escaped, "%%%%s", "(.+)", 1)
+    escaped = string.gsub(escaped, "%%%%d", "%%d+")
+    return "^" .. escaped .. "$"
+end
+
 -- "Purrdee-Bubson" -> "Purrdee Bubson", for the chat
 function ns.DisplayName(name)
     if type(name) ~= "string" then
@@ -368,6 +380,8 @@ local OPTION_DEFAULTS = {
     anywhere = false,
     exclude = {},                   -- a keyword line holding one of these words is turned away (Inviter.lua)
     once = false,                   -- someone invited is not invited again this play session, a whisper aside (Inviter.lua)
+    retryGrouped = true,            -- "already in a group": the invite is sent again for two minutes (Inviter.lua)
+    acceptRequests = false,         -- a join request (the game's Accept / Decline popup) from someone the rules let in is accepted
     sources = { whisper = true, guild = false, say = false, channel = false },
     channels = {},                  -- channel names: with any here, only these channels are heard (Inviter.lua)
     classes = {},                   -- [token] = false: that class is not invited; anything else is
@@ -412,6 +426,8 @@ local function initDB()
     db.recent = db.recent or {} -- the last decisions, newest last (Inviter.lua)
     db.setups = db.setups or {} -- saved setups, in the order saved: { name, options } (ns.Setups)
     db.once = type(db.once) == "table" and db.once or {} -- whom this play session's invites went to (Inviter.lua)
+    db.invites = type(db.invites) == "table" and db.invites or {} -- the server's answers, retries, join requests (Inviter.lua)
+    db.invites.events = type(db.invites.events) == "table" and db.invites.events or {}
     ns.db = db
     ns.cdb = ns.cdb or {} -- a stand-in until the profile is bound at PLAYER_LOGIN
 end
