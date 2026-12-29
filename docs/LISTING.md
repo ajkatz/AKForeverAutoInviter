@@ -26,6 +26,9 @@ says it is invited - no clicking, no typing names.
   then), keeps its answer out of your chat, and invites them if they fit. Away from the keyboard? Nobody is
   invited behind your back - a request waits two minutes, then is let go.
 - **Only your guild, your friends, or both.** Or anyone.
+- **Each person once.** Switch it on and nobody is invited a second time in a play session - no more invites
+  to the advertiser whose line holds your keyword. A whisper always invites, and someone who joined and
+  dropped out can ask again.
 - **Raids.** Make a full party a raid when a sixth asks - or any party you lead, at once.
 - **Raid assistant** for everyone, or just for the names on your list, however they joined.
 - **Setups.** Save the rules as they are under a name - "Raid night", "Questing" - and load them again with one
@@ -47,6 +50,8 @@ starts switched off.
 - `/autoinv on`, `/autoinv off`, `/autoinv status`
 - `/autoinv keywords inv, 123`, `/autoinv anywhere on|off`
 - `/autoinv exclude ironforge, IF`, `/autoinv exclude off` - a keyword line holding one of these is turned away
+- `/autoinv once on|off`, `/autoinv once`, `/autoinv once clear`, `/autoinv once clear First Last` - invite
+  the same person one time only
 - `/autoinv listen whisper|guild|say|channel on|off` - `channel` is every numbered channel at once
 - `/autoinv listen LookingForGroup`, `/autoinv listen 4`, `/autoinv listen world off` - only the channels you
   name; `/autoinv listen channel all` hears every channel again

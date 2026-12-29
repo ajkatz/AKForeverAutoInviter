@@ -439,9 +439,17 @@ function Mock.fire(event, ...)
     end
 end
 
-function Mock.login()
+-- a login, or with { reload = true } a /reload: the first world's two flags (first login, reloading) tell them
+-- apart; { noFlags = true } is a client that names neither
+function Mock.login(options)
     Mock.fire("ADDON_LOADED", "AKForeverAutoInviter")
     Mock.fire("PLAYER_LOGIN")
+    local reload = options and options.reload or false
+    if options and options.noFlags then
+        Mock.fire("PLAYER_ENTERING_WORLD")
+    else
+        Mock.fire("PLAYER_ENTERING_WORLD", not reload, reload)
+    end
     Mock.advance(0.2)
 end
 

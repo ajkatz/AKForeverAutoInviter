@@ -199,6 +199,11 @@ local function build()
         complained = #unknown > 0 and text or nil
     end)
     label(panel, DIM .. "(empty: all)|r", PAD + 262, y - 2)
+    y = y - ROW - 2
+    -- once per person: a guild, say / yell or channel line invites the same person one time in a play session
+    controls.once = checkbox(panel, "each person once - a whisper always invites", PAD, y + 4, function(on)
+        ns:SetOption("once", on)
+    end)
     y = y - ROW - 4
 
     -- each class: invited or not, and the most of it in the group (empty: the "max of each", or no cap)
@@ -376,6 +381,7 @@ function Panel:Refresh()
     if not controls.channels:HasFocus() then
         controls.channels:SetText(table.concat(ns:GetOption("channels"), ", "))
     end
+    controls.once:SetChecked(ns.Inviter:OnceOn())
     for token, box in pairs(controls.classes) do
         box:SetChecked(ns.Inviter:ClassAllowed(token))
     end

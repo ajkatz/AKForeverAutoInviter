@@ -367,6 +367,7 @@ local OPTION_DEFAULTS = {
     keywords = { "inv", "invite" }, -- said on their own (or, with `anywhere`, as a word in a longer line)
     anywhere = false,
     exclude = {},                   -- a keyword line holding one of these words is turned away (Inviter.lua)
+    once = false,                   -- someone invited is not invited again this play session, a whisper aside (Inviter.lua)
     sources = { whisper = true, guild = false, say = false, channel = false },
     channels = {},                  -- channel names: with any here, only these channels are heard (Inviter.lua)
     classes = {},                   -- [token] = false: that class is not invited; anything else is
@@ -410,6 +411,7 @@ local function initDB()
     db.chars = db.chars or {}
     db.recent = db.recent or {} -- the last decisions, newest last (Inviter.lua)
     db.setups = db.setups or {} -- saved setups, in the order saved: { name, options } (ns.Setups)
+    db.once = type(db.once) == "table" and db.once or {} -- whom this play session's invites went to (Inviter.lua)
     ns.db = db
     ns.cdb = ns.cdb or {} -- a stand-in until the profile is bound at PLAYER_LOGIN
 end

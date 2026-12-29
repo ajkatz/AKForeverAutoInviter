@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.2 (2026-12-28)
+
+*Not yet checked in the game.*
+
+- Once per person: `/autoinv once on` (or the box "each person once" in the window, under the channels) invites
+  the same person one time only. A keyword that also stands in somebody's advertisement no longer invites the
+  advertiser every time the line comes round. It lasts for your play session - a `/reload` keeps it, logging in
+  starts afresh. A whisper always invites, so someone whose invite ran out can whisper you again. Whoever
+  joined your group is forgotten, so a member who dropped out is invited again when they ask. The first line
+  turned away shows in Recent ("invited once already"); the same person's later lines are left out of it.
+  `/autoinv once` lists who was invited this session, `/autoinv once clear` forgets them all,
+  `/autoinv once clear First Last` one of them. Off unless you switch it on; a setup keeps it.
+
 ## 0.4.1 (2026-12-26)
 
 *Not yet checked in the game.*

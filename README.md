@@ -11,6 +11,7 @@ Invites whoever says your keyword. For WoW: Forever.
 | Keywords | `inv`, `invite` - the whole line, case and punctuation aside | `/autoinv keywords inv, 123` |
 | ... anywhere in a line | off (`can you inv me` does not count) | `/autoinv anywhere on` |
 | ... but not with these words | none | `/autoinv exclude ironforge, IF`, `/autoinv exclude off` |
+| ... each person once | off (every keyword line invites) | `/autoinv once on\|off`, `/autoinv once` (who was invited), `/autoinv once clear`, `/autoinv once clear First Last` |
 | Heard in | whispers only | `/autoinv listen guild\|say\|channel\|whisper on\|off` |
 | ... only some channels | every channel, once `channel` is on | `/autoinv listen LookingForGroup`, `/autoinv listen 4`, `/autoinv listen world off`, `/autoinv listen channel all` |
 | Classes | every class | `/autoinv class rogue off`, `/autoinv class all` |
@@ -23,6 +24,11 @@ Invites whoever says your keyword. For WoW: Forever.
 
 Guild covers officer chat; say covers yell; `channel` is every numbered channel at once (General, Trade, LFG,
 custom) - the word `channel`, not a channel's name.
+
+Once per person (`/autoinv once on`): someone the addon has invited is not invited a second time by a guild,
+say or channel line - made for a keyword that also stands in an advertisement repeated every few minutes. It
+lasts for the play session (a `/reload` keeps it, a login starts afresh). A whisper always invites, and whoever
+joined your group is forgotten, so a member who dropped out can ask again.
 
 Exclusion words turn away a line that holds your keyword: with the keyword `lf enchanter` (and `anywhere` on)
 and `/autoinv exclude ironforge, IF`, "LF enchanter for +15 agility" is invited and "LF enchanter in Ironforge"

@@ -9,6 +9,7 @@
 --   2. guild / friends: when either list is switched on, the sender must be on one that is;
 --   3. class: from the guild roster or friends list, else from the whisper's GUID (GetPlayerInfoByGUID);
 --   4. level: from the guild roster or friends list, else by a /who on your next key press (Who.lua).
+-- Before any of it, with `once` on: someone already invited this play session is left alone, unless they whisper.
 -- What is not known and not asked for is not looked up: with every class allowed and no level range, a
 -- stranger is invited the moment the line arrives. Each decision is kept (the window's Recent list, and
 -- `/autoinv log`) with its reason; an invite is said in the chat, and so is a refusal to someone who whispered
@@ -31,7 +32,7 @@ local SOURCE_EVENTS = {
 Inviter.SOURCES = { "whisper", "guild", "say", "channel" }
 Inviter.SOURCE_LABELS = { whisper = "Whispers", guild = "Guild", say = "Say / Yell", channel = "Channels", guildInvite = "Guild invite" }
 
-Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0, otherChannel = 0, excluded = 0 }
+Inviter.stats = { heard = 0, matched = 0, invited = 0, skipped = 0, secretLines = 0, lookedUp = 0, otherChannel = 0, excluded = 0, once = 0 }
 
 local lastHeard = {}    -- [name key] = GetTime()
 local lastExcluded = {} -- [name key] = GetTime(): a keyword line turned away for an exclusion word
@@ -497,6 +498,124 @@ local function skip(record, reason)
     end
 end
 
+------------------------------------------------------------------------
+-- Once per person (field report 2026-12-09: a keyword that also stands in a seller's advertisement invited the
+-- seller again every time the line came round). With `once` on, someone this addon has invited is not invited
+-- a second time. The user's picks (2026-12-28):
+--   - for this play session: the list is emptied at login and kept through a /reload;
+--   - a whisper always invites: someone whispering the keyword again is asking you;
+--   - joining resets it: whoever is seen in your group is off the list, so a member who dropped out can come
+--     back - the rule holds for those who never joined, which is what an advertisement looks like.
+-- Every invite is noted whether the rule is on or not, so switching it on covers the seller invited a minute
+-- ago. The first line turned away is a decision in Recent; the same person's later lines are only counted, or
+-- one advertiser would push everybody else out of the list.
+------------------------------------------------------------------------
+local ONCE_STALE = 24 * 3600 -- an entry this old is dropped at load, whatever the client says about a reload
+
+local function onceList()
+    local db = ns.db
+    if not db then
+        return {}
+    end
+    if type(db.once) ~= "table" then
+        db.once = {}
+    end
+    return db.once
+end
+
+function Inviter:OnceOn()
+    return ns:GetOption("once") == true
+end
+
+local function noteInvited(record)
+    onceList()[record.key] = { name = ns.DisplayName(record.name), at = time(), turned = 0 }
+end
+
+-- Is this line from someone invited before, and so not to be weighed? Says so the first time.
+local function invitedAlready(record)
+    if record.source == "whisper" or not Inviter:OnceOn() then
+        return false
+    end
+    local entry = onceList()[record.key]
+    if type(entry) ~= "table" then
+        return false
+    end
+    entry.turned = (tonumber(entry.turned) or 0) + 1
+    Inviter.stats.once = Inviter.stats.once + 1
+    if entry.turned == 1 then
+        skip(record, "invited once already")
+    end
+    return true
+end
+
+-- Forget one person, or with no name everyone; how many were forgotten, and the name as it was kept.
+function Inviter:OnceForget(name)
+    local list = onceList()
+    if name == nil then
+        local gone = 0
+        for key in pairs(list) do
+            list[key] = nil
+            gone = gone + 1
+        end
+        return gone
+    end
+    local key = ns.NameKey(name)
+    local entry = key and list[key]
+    if not entry then
+        return 0
+    end
+    list[key] = nil
+    return 1, type(entry) == "table" and entry.name or name
+end
+
+-- for the report and the chat: the switch, who is on the list, how many lines it turned away, the last load
+function Inviter:DescribeOnce()
+    local names = {}
+    for key, entry in pairs(onceList()) do
+        names[#names + 1] = type(entry) == "table" and entry.name or key
+    end
+    table.sort(names)
+    return { on = self:OnceOn(), remembered = #names, names = names, turnedAway = self.stats.once, load = ns.db and ns.db.onceLoad }
+end
+
+-- whoever is in your group has joined: off the list
+ns:On("GROUP_ROSTER_UPDATE", function()
+    local list = ns.db and ns.db.once
+    if type(list) ~= "table" or next(list) == nil then
+        return
+    end
+    for key in pairs(groupKeys()) do
+        if list[key] then
+            list[key] = nil
+            ns:Log("once_joined", { key = key })
+        end
+    end
+end)
+
+-- The first world after the addon loaded: a login empties the list, a /reload keeps it (the event's two flags:
+-- first login, reloading). A client that names neither counts as a login. What was done is kept for the report.
+local worldSeen = false
+ns:On("PLAYER_ENTERING_WORLD", function(_, initialLogin, reloading)
+    if worldSeen or not ns.db then
+        return
+    end
+    worldSeen = true
+    initialLogin = not ns.IsSecret(initialLogin) and initialLogin == true
+    reloading = not ns.IsSecret(reloading) and reloading == true
+    local list, now = onceList(), time()
+    local kept, dropped = 0, 0
+    for key, entry in pairs(list) do
+        if reloading and type(entry) == "table" and type(entry.at) == "number" and now - entry.at <= ONCE_STALE then
+            kept = kept + 1
+        else
+            list[key] = nil
+            dropped = dropped + 1
+        end
+    end
+    ns.db.onceLoad = { at = now, initialLogin = initialLogin, reloading = reloading, kept = kept, dropped = dropped }
+    ns:Log("once_load", ns.db.onceLoad)
+end)
+
 local function invite(record)
     local api = C_PartyInfo and C_PartyInfo.InviteUnit
     if type(api) ~= "function" then
@@ -510,6 +629,7 @@ local function invite(record)
     end
     Inviter.stats.invited = Inviter.stats.invited + 1
     Inviter.pending[record.key] = { class = record.class, at = GetTime() }
+    noteInvited(record)
     Inviter:Record(record, "invited", Inviter.SOURCE_LABELS[record.source] or record.source)
     ns:Print("invited " .. describe(record) .. " - " .. string.lower(Inviter.SOURCE_LABELS[record.source] or record.source) .. ".")
 end
@@ -578,6 +698,9 @@ function Inviter:Consider(name, guid, source)
     self.stats.matched = self.stats.matched + 1
 
     local record = { name = name, key = key, source = source, at = time() }
+    if invitedAlready(record) then
+        return
+    end
     local problem, raidWouldHelp = groupProblem(key)
     if problem and not (raidWouldHelp and Inviter:RaidWhenFull()) then
         skip(record, problem)
@@ -704,6 +827,9 @@ function Inviter:Summary()
     if #ns:GetOption("exclude") > 0 then
         parts[#parts + 1] = "not with: " .. table.concat(ns:GetOption("exclude"), ", ")
     end
+    if self:OnceOn() then
+        parts[#parts + 1] = "each person once"
+    end
     local heard = {}
     for _, source in ipairs(self.SOURCES) do
         if ns:GetOption("sources")[source] then
@@ -792,6 +918,38 @@ ns:RegisterCommand("exclude", "<word, word ...> - a keyword line holding one of 
     local word = string.lower(typed)
     Inviter:SetExclusions((word == "off" or word == "none") and "" or typed)
     say()
+end)
+
+ns:RegisterCommand("once", "on|off - invite the same person only once per play session (a whisper always invites, and joining your group resets it); 'clear' forgets everyone, 'clear <name>' one person", function(rest)
+    -- (ASCII spaces spelled out, as in the dispatcher: a name may be in any alphabet)
+    local word, name = string.match(rest or "", "^([^ ]*) *(.-)$")
+    word, name = string.lower(word or ""), ns.Trim(name or "")
+    if word == "clear" or word == "forget" or word == "reset" then
+        if name == "" then
+            ns:Print("once per person: forgot " .. Inviter:OnceForget() .. " - anyone may be invited again.")
+            return
+        end
+        local gone, kept = Inviter:OnceForget(name)
+        ns:Print(gone > 0 and ("once per person: forgot " .. kept .. " - they may be invited again.")
+            or ("once per person: nobody called " .. name .. " was invited this session."))
+        return
+    end
+    local value = onOff(word)
+    if value ~= nil then
+        ns:SetOption("once", value)
+    elseif word ~= "" then
+        ns:Print("once on, once off, once clear or once clear <name>")
+        return
+    end
+    local state = Inviter:DescribeOnce()
+    local shown = {}
+    for index = 1, math.min(#state.names, 8) do
+        shown[index] = state.names[index]
+    end
+    local who = #state.names == 0 and "nobody invited this session yet"
+        or (#state.names .. " invited this session: " .. table.concat(shown, ", ") .. (#state.names > 8 and ", ..." or ""))
+    ns:Print("once per person: " .. (state.on and "|cff40ff40on|r - a guild, say or channel line invites nobody a second time; a whisper always invites"
+        or "|cffff4040off|r - '/autoinv once on' invites the same person one time only") .. " | " .. who)
 end)
 
 ns:RegisterCommand("anywhere", "on|off - the keyword as a word anywhere in the line, not only on its own", function(rest)
@@ -1014,6 +1172,7 @@ ns:RegisterCommand("diag", "write a report into the saved file (and say the shor
         version = ns.version, at = time(), character = ns.characterKey, savedState = ns.savedStateSource,
         summary = Inviter:Summary(), stats = Inviter.stats, who = ns.Who:Describe(), roster = ns.Roster.stats, promote = ns.Promote:Describe(),
         guildInvites = ns.GuildInvites and ns.GuildInvites:Describe() or nil, channels = Inviter:DescribeChannels(),
+        once = Inviter:DescribeOnce(),
         text = ns.TextTable(),
         unknownEvents = ns.unknownEvents, blocked = ns.blocked, errors = errors, log = ns.sessionLog,
     }
